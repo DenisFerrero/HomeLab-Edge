@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homelab-edge kit 1.1.0 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
+"""homelab-edge kit 1.1.1 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
 dalle dichiarazioni dei servizi (file TOML).
 
 Un solo file, solo libreria standard di Python (3.11+): si copia così com'è (con il resto della cartella kit) nei
@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-KIT_VERSION = "1.1.0"
+KIT_VERSION = "1.1.1"
 AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
 
@@ -485,6 +485,11 @@ def cmd_config(args) -> None:
         sec.chmod(0o700)
         for path in sec.iterdir():
             path.chmod(0o600)
+        # Il segreto di un client OpenID Connect il servizio lo monta come singolo file (in sola lettura) e di solito
+        # non gira come root: deve poterlo leggere. Agli altri utenti del server lo nasconde la cartella (700).
+        for path in sec.glob("oidc_client_*"):
+            if "." not in path.name:
+                path.chmod(0o644)
         lldap_sec = data / "lldap-secrets"
         lldap_sec.mkdir(exist_ok=True)
         lldap_sec.chmod(0o755)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# homelab-edge kit 1.1.0 - prepara o aggiorna Traefik, Authelia e lldap in produzione:
+# homelab-edge kit 1.1.1 - prepara o aggiorna Traefik, Authelia e lldap in produzione:
 #   1. genera segreti e configurazione di Authelia (data/prod) dalle dichiarazioni dei servizi e dal .env;
 #   2. avvia lldap e crea i gruppi dei servizi;
 #   3. se nel .env ci sono FIRST_ADMIN_USER e FIRST_ADMIN_EMAIL, crea il primo amministratore (in tutti i gruppi dei

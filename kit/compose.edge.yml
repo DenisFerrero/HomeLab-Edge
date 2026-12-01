@@ -1,4 +1,4 @@
-# homelab-edge kit 1.1.0: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
+# homelab-edge kit 1.1.1: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
 # (Authelia con utenti e gruppi in lldap). Si usa con "include" dal compose principale:
 #   - in homelab-edge (docker-compose.yml), che serve tutti i servizi del server;
 #   - nei singoli progetti (modalità standalone), copiando la cartella kit: stesso file, stesse etichette.
