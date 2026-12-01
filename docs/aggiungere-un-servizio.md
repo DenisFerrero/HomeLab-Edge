@@ -66,6 +66,10 @@ Dopo `kit/setup.sh`, il servizio si configura con:
 
 Conviene montare il file del segreto nel container (in sola lettura) invece di copiarne il valore.
 
+Il servizio parla con Authelia anche da server a server (token, chiavi, dati dell'utente) all'indirizzo
+`https://AUTH_HOST`: se il suo container è sulla rete `edge`, quel nome porta direttamente a Traefik (alias della
+rete, dal kit 1.1.0), con il certificato vero e senza passare dal router.
+
 ### Servizio forward-auth
 
 ```toml
