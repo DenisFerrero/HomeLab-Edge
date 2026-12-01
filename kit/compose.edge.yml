@@ -1,4 +1,4 @@
-# homelab-edge kit 1.0.0: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
+# homelab-edge kit 1.1.0: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
 # (Authelia con utenti e gruppi in lldap). Si usa con "include" dal compose principale:
 #   - in homelab-edge (docker-compose.yml), che serve tutti i servizi del server;
 #   - nei singoli progetti (modalità standalone), copiando la cartella kit: stesso file, stesse etichette.
@@ -50,7 +50,12 @@ services:
       - ./traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
       - ./data/prod/letsencrypt:/letsencrypt
     networks:
-      - edge
+      edge:
+        # Dentro la rete edge l'indirizzo di Authelia porta a Traefik: i servizi che parlano con Authelia da server a
+        # server (OpenID Connect: Travel Planner, Immich) usano l'indirizzo pubblico, che deve coincidere con
+        # l'emittente dei token, senza uscire dal server e rientrare dal router.
+        aliases:
+          - ${AUTH_HOST:-auth.${BASE_DOMAIN}}
 
   # Pagina di accesso e fornitore OpenID Connect su https://AUTH_HOST. La configurazione la genera edge.py in
   # data/prod/authelia dalle dichiarazioni dei servizi e dal .env; sessioni, passkey e consensi in SQLite.
