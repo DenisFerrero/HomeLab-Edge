@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# homelab-edge kit 1.1.0 - ripristina un backup di Authelia e lldap (archivio edge-AAAAMMGG-HHMMSS.tar.gz di backup.sh).
+# homelab-edge kit 1.1.1 - ripristina un backup di Authelia e lldap (archivio edge-AAAAMMGG-HHMMSS.tar.gz di backup.sh).
 #   restore.sh <archivio>
 # Ferma Authelia e lldap, sposta i dati attuali in data/prod.prima-del-ripristino-<data> (non cancella niente),
 # estrae l'archivio in data/prod, rigenera la configurazione (che dipende anche dal .env attuale) e riavvia.
