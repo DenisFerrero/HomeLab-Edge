@@ -1,0 +1,69 @@
+# Servizi dietro homelab-edge: da qui scripts/edge.py genera la configurazione di Authelia (client OpenID Connect,
+# regole di accesso, dati extra nei token) e crea i gruppi in lldap. Dopo una modifica: scripts/setup.sh (produzione)
+# o scripts/dev.sh (sviluppo). Guida: docs/aggiungere-un-servizio.md.
+#
+# Per ogni servizio [services.<id>] (l'id è anche il client_id di OpenID Connect e il nome del gruppo):
+#   name           nome mostrato da Authelia
+#   type           "oidc" (il servizio ha il suo accesso con OpenID Connect) oppure
+#                  "forward-auth" (nessun accesso proprio: Traefik chiede ad Authelia prima di ogni richiesta)
+#   group          gruppo lldap che può entrare (predefinito: l'id)
+#   admin_group    gruppo degli amministratori del servizio (predefinito: "<id>-admin"; "" = nessuno)
+#   policy         "two_factor" (password e passkey, predefinito) o "one_factor" (solo password)
+#   hosts          solo forward-auth: indirizzi protetti
+#   redirect_uris / dev_redirect_uris   solo oidc: indirizzi di ritorno in produzione e in sviluppo
+#   scopes, token_endpoint_auth_method, pkce, id_token_claims   solo oidc (vedi sotto)
+#   [services.<id>.claims]  dati extra nel token: nome = espressione CEL sugli attributi dell'utente
+#                           (es. groups, username, email); il servizio li riceve chiedendo lo scope "<id>"
+#
+# Nei valori {BASE_DOMAIN}, {AUTH_HOST} e le altre variabili di .env si sostituiscono con il loro valore.
+
+[services.travel-planner]
+name = "Travel Planner"
+type = "oidc"
+redirect_uris = ["https://viaggi.{BASE_DOMAIN}/api/auth/oidc/callback"]
+dev_redirect_uris = ["http://localhost:5147/api/auth/oidc/callback"]
+scopes = ["openid", "profile", "email", "groups"]
+token_endpoint_auth_method = "client_secret_basic"
+pkce = true
+# Travel Planner legge gruppi e nome dall'id_token (e decide da sé il ruolo Admin con il gruppo travel-planner-admin).
+id_token_claims = ["groups", "email", "email_verified", "preferred_username", "name"]
+
+[services.immich]
+name = "Immich (foto)"
+type = "oidc"
+redirect_uris = [
+  "https://foto.{BASE_DOMAIN}/auth/login",
+  "https://foto.{BASE_DOMAIN}/user-settings",
+  "app.immich:///oauth-callback",
+]
+dev_redirect_uris = [
+  "http://localhost:2283/auth/login",
+  "http://localhost:2283/user-settings",
+  "app.immich:///oauth-callback",
+]
+scopes = ["openid", "profile", "email"]
+# Immich manda il segreto nel corpo della richiesta.
+token_endpoint_auth_method = "client_secret_post"
+pkce = false
+
+[services.immich.claims]
+# Ruolo in Immich (impostazione "Role Claim" = immich_role): amministratore chi è nel gruppo immich-admin.
+# In Immich lo scope va scritto "openid profile email immich".
+immich_role = '"immich-admin" in groups ? "admin" : "user"'
+
+# Esempio per car-tracking, quando avrà l'accesso con OpenID Connect (oggi ha ancora il suo): togliere i commenti.
+# [services.car-tracking]
+# name = "Car Tracking"
+# type = "oidc"
+# redirect_uris = ["https://auto.{BASE_DOMAIN}/api/auth/oidc/callback"]
+# dev_redirect_uris = ["http://localhost:4000/api/auth/oidc/callback"]
+# scopes = ["openid", "profile", "email", "groups"]
+# token_endpoint_auth_method = "client_secret_basic"
+# pkce = true
+# id_token_claims = ["groups", "email", "email_verified", "preferred_username", "name"]
+
+# Esempio di servizio senza accesso proprio (es. una dashboard): Traefik chiede ad Authelia a ogni richiesta.
+# [services.grafana]
+# name = "Grafana"
+# type = "forward-auth"
+# hosts = ["grafana.{BASE_DOMAIN}"]

@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""Configurazione di homelab-edge: Authelia (OpenID Connect, regole di accesso) e gruppi in lldap da services.toml.
+
+Solo libreria standard di Python (3.11+). Chiavi, certificati e hash li produce l'immagine di Authelia (docker run).
+
+  edge.py config  [--dev]   segreti (generati una volta e poi riusati) e data/<ambiente>/authelia/configuration.yml
+  edge.py groups  [--dev]   crea in lldap i gruppi dei servizi (e gli utenti indicati con --user)
+  edge.py secrets [--dev] [--show]   segreto del client OpenID Connect di ogni servizio, da dare al servizio
+
+In produzione legge le impostazioni da .env (vedi .env.example); in sviluppo usa valori fissi (docs/sviluppo.md).
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES_FILE = ROOT / "services.toml"
+
+# Valori fissi dell'ambiente di sviluppo: stessi indirizzi che Travel Planner usava con la sua Authelia.
+DEV = {
+    "BASE_DOMAIN": "127.0.0.1",
+    "AUTH_HOST": "127.0.0.1:9091",
+    "USERS_HOST": "localhost:17170",
+    "LDAP_BASE_DN": "dc=homelab,dc=local",
+    "EDGE_NAME": "Homelab (sviluppo)",
+    "USERS_ADMIN_GROUP": "lldap_admin",
+    "TOTP_ENABLED": "false",
+}
+
+
+# --- impostazioni e servizi -------------------------------------------------------------------------------------
+
+def read_env(path: Path) -> dict[str, str]:
+    """File .env semplice (CHIAVE=valore, commenti con #); l'ambiente del processo ha la precedenza."""
+    values: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    values.update({k: v for k, v in os.environ.items() if k in values or k.isupper()})
+    return values
+
+
+def settings(dev: bool) -> dict[str, str]:
+    if dev:
+        return dict(DEV)
+    env = read_env(ROOT / ".env")
+    base = env.get("BASE_DOMAIN", "").strip()
+    if not base:
+        sys.exit("Manca BASE_DOMAIN in .env (es. example.com): copia .env.example in .env e compilalo.")
+    env.setdefault("AUTH_HOST", "")
+    env["AUTH_HOST"] = env["AUTH_HOST"] or f"auth.{base}"
+    env["USERS_HOST"] = env.get("USERS_HOST") or f"utenti.{base}"
+    env["LDAP_BASE_DN"] = env.get("LDAP_BASE_DN") or "dc=homelab,dc=local"
+    env["EDGE_NAME"] = env.get("EDGE_NAME") or "Homelab"
+    env["USERS_ADMIN_GROUP"] = env.get("USERS_ADMIN_GROUP") or "lldap_admin"
+    env["TOTP_ENABLED"] = env.get("TOTP_ENABLED") or "false"
+    return env
+
+
+def expand(value, env: dict[str, str]):
+    """Sostituisce {VARIABILE} con il valore di .env nelle stringhe (anche dentro liste)."""
+    if isinstance(value, list):
+        return [expand(v, env) for v in value]
+    if not isinstance(value, str):
+        return value
+
+    def repl(match: re.Match) -> str:
+        key = match.group(1)
+        if key not in env or not env[key]:
+            sys.exit(f"services.toml usa {{{key}}}, che manca nelle impostazioni (.env).")
+        return env[key]
+
+    return re.sub(r"\{([A-Z][A-Z0-9_]*)\}", repl, value)
+
+
+def load_services(env: dict[str, str], dev: bool) -> list[dict]:
+    raw = tomllib.loads(SERVICES_FILE.read_text(encoding="utf-8")).get("services", {})
+    services = []
+    for sid, spec in raw.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", sid):
+            sys.exit(f"Id di servizio non valido: {sid} (minuscole, cifre e trattini)")
+        kind = spec.get("type", "oidc")
+        if kind not in ("oidc", "forward-auth"):
+            sys.exit(f"{sid}: type deve essere \"oidc\" o \"forward-auth\"")
+        policy = spec.get("policy", "two_factor")
+        if policy not in ("one_factor", "two_factor"):
+            sys.exit(f"{sid}: policy deve essere \"one_factor\" o \"two_factor\"")
+        service = {
+            "id": sid,
+            "name": spec.get("name", sid),
+            "type": kind,
+            "group": spec.get("group", sid),
+            "admin_group": spec.get("admin_group", f"{sid}-admin"),
+            "policy": policy,
+        }
+        if kind == "forward-auth":
+            hosts = expand(spec.get("hosts", []), env)
+            if not hosts:
+                sys.exit(f"{sid}: un servizio forward-auth ha bisogno di hosts")
+            service["hosts"] = hosts
+        else:
+            uris = expand(spec.get("dev_redirect_uris" if dev else "redirect_uris", []), env)
+            if not uris:
+                sys.exit(f"{sid}: mancano {'dev_redirect_uris' if dev else 'redirect_uris'}")
+            service.update({
+                "redirect_uris": uris,
+                "scopes": spec.get("scopes", ["openid", "profile", "email", "groups"]),
+                "token_endpoint_auth_method": spec.get("token_endpoint_auth_method", "client_secret_basic"),
+                "pkce": bool(spec.get("pkce", True)),
+                "id_token_claims": spec.get("id_token_claims", []),
+                "claims": dict(spec.get("claims", {})),
+            })
+        services.append(service)
+    return services
+
+
+# --- segreti ----------------------------------------------------------------------------------------------------
+
+def docker(*args: str, keys: Path | None = None) -> str:
+    cmd = ["docker", "run", "--rm"]
+    if keys is not None:
+        cmd += ["-v", f"{keys.resolve()}:/keys"]
+    cmd += [AUTHELIA_IMAGE, *args]
+    # Git Bash su Windows altrimenti trasforma "/keys" in un percorso Windows.
+    env = dict(os.environ, MSYS2_ARG_CONV_EXCL="*")
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout
+
+
+def secret_file(folder: Path, name: str, length: int = 48) -> str:
+    path = folder / name
+    if not path.exists():
+        path.write_text(secrets.token_urlsafe(length), encoding="utf-8")
+        path.chmod(0o600)
+    return path.read_text(encoding="utf-8").strip()
+
+
+def client_hash(folder: Path, name: str, plain: str) -> str:
+    """Hash pbkdf2 del segreto del client, ricalcolato solo se il segreto cambia."""
+    path = folder / f"{name}.hash"
+    marker = folder / f"{name}.hash.src"
+    fingerprint = hashlib.sha256(plain.encode()).hexdigest()
+    if path.exists() and marker.exists() and marker.read_text(encoding="utf-8") == fingerprint:
+        return path.read_text(encoding="utf-8").strip()
+    out = docker("authelia", "crypto", "hash", "generate", "pbkdf2", "--variant", "sha512", "--password", plain, "--no-confirm")
+    digest = next(line.split("Digest:", 1)[1].strip() for line in out.splitlines() if "Digest:" in line)
+    path.write_text(digest, encoding="utf-8")
+    marker.write_text(fingerprint, encoding="utf-8")
+    return digest
+
+
+def client_secret_name(sid: str) -> str:
+    return f"oidc_client_{sid.replace('-', '_')}"
+
+
+# --- YAML -------------------------------------------------------------------------------------------------------
+
+def scalar(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def to_yaml(value, indent: int = 0) -> list[str]:
+    """YAML a blocchi per dizionari, liste e valori semplici; le stringhe su più righe (chiavi PEM) come blocco |."""
+    pad = "  " * indent
+    lines: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, (dict, list)) and item:
+                lines.append(f"{pad}{key}:")
+                lines += to_yaml(item, indent + 1)
+            elif isinstance(item, dict):
+                lines.append(f"{pad}{key}: {{}}")
+            elif isinstance(item, list):
+                lines.append(f"{pad}{key}: []")
+            elif isinstance(item, str) and "\n" in item:
+                lines.append(f"{pad}{key}: |")
+                lines += [f"{pad}  {line}" for line in item.strip().splitlines()]
+            else:
+                lines.append(f"{pad}{key}: {scalar(item)}")
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and item:
+                sub = to_yaml(item, indent + 1)
+                lines.append(f"{pad}- {sub[0].strip()}")
+                lines += sub[1:]
+            else:
+                lines.append(f"{pad}- {scalar(item)}")
+    return lines
+
+
+# --- configurazione di Authelia ---------------------------------------------------------------------------------
+
+def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool) -> dict:
+    edge_name = env["EDGE_NAME"]
+    config: dict = {"theme": "auto", "server": {"address": "tcp://:9091"}, "log": {"level": "info"}}
+
+    if dev:
+        # In sviluppo Authelia serve da sé l'HTTPS (certificato autofirmato): niente Traefik davanti.
+        # host.docker.internal: indirizzo con cui i servizi dentro Docker (es. Immich) raggiungono Authelia.
+        sans = "localhost,127.0.0.1,host.docker.internal"
+        marker = sec / "tls.sans"
+        if not (sec / "tls.crt").exists() or not marker.exists() or marker.read_text(encoding="utf-8") != sans:
+            docker("authelia", "crypto", "certificate", "rsa", "generate", "--common-name", "localhost",
+                   "--sans", sans, "--directory", "/keys",
+                   "--file.private-key", "tls.key", "--file.certificate", "tls.crt", keys=sec)
+            marker.write_text(sans, encoding="utf-8")
+        config["server"]["tls"] = {"key": "/secrets/tls.key", "certificate": "/secrets/tls.crt"}
+
+    # Secondo fattore: passkey (WebAuthn). Con "Accedi con una passkey" la passkey fa da primo fattore e la password
+    # da secondo; TOTP (app di codici) solo se attivato in .env.
+    config["totp"] = {"disable": env["TOTP_ENABLED"].lower() != "true", "issuer": edge_name}
+    config["webauthn"] = {
+        "disable": False,
+        "enable_passkey_login": True,
+        "display_name": edge_name,
+        "attestation_conveyance_preference": "indirect",
+        "timeout": "60 seconds",
+        # Credenziali "rilevabili": ogni passkey registrata serve anche per entrare senza scrivere il nome utente.
+        "selection_criteria": {"discoverability": "preferred", "user_verification": "preferred"},
+    }
+    config["identity_validation"] = {"reset_password": {"jwt_secret": secret_file(sec, "reset_password_secret")}}
+    config["authentication_backend"] = {
+        "password_reset": {"disable": False},
+        "password_change": {"disable": False},
+        "ldap": {
+            "implementation": "lldap",
+            "address": "ldap://lldap:3890",
+            "base_dn": env["LDAP_BASE_DN"],
+            "user": f"uid=admin,ou=people,{env['LDAP_BASE_DN']}",
+            "password": secret_file(sec, "lldap_admin_password", 24),
+        },
+    }
+
+    # Dati extra nei token (es. immich_role): attributi calcolati con un'espressione CEL sui dati dell'utente.
+    attributes: dict = {}
+    for s in services:
+        for claim, expression in s.get("claims", {}).items():
+            if claim in attributes:
+                sys.exit(f"Il dato {claim} è definito da più servizi: usare nomi diversi.")
+            attributes[claim] = {"expression": expression}
+    if attributes:
+        config["definitions"] = {"user_attributes": attributes}
+
+    # Pagine senza accesso proprio (forward-auth di Traefik): la pagina degli utenti (lldap) e i servizi forward-auth.
+    rules = []
+    if not dev:
+        rules.append({"domain": env["USERS_HOST"], "policy": "two_factor", "subject": [f"group:{env['USERS_ADMIN_GROUP']}"]})
+    for s in services:
+        if s["type"] == "forward-auth":
+            rules.append({"domain": s["hosts"], "policy": s["policy"], "subject": [f"group:{s['group']}"]})
+    # Authelia vuole almeno una regola con "deny" (in sviluppo senza servizi forward-auth non ce ne sono): per OpenID
+    # Connect contano comunque le regole dei client.
+    config["access_control"] = {"default_policy": "deny", "rules": rules} if rules else {"default_policy": "two_factor"}
+
+    if dev:
+        # Authelia non accetta "localhost" come dominio del cookie: si usa 127.0.0.1 (e host.docker.internal per Immich).
+        cookies = [{"domain": "127.0.0.1", "authelia_url": "https://127.0.0.1:9091"},
+                   {"domain": "host.docker.internal", "authelia_url": "https://host.docker.internal:9091"}]
+    else:
+        # Un solo cookie per il dominio principale: entrando in un servizio si è già dentro anche negli altri.
+        cookies = [{"domain": env.get("COOKIE_DOMAIN") or env["BASE_DOMAIN"], "authelia_url": f"https://{env['AUTH_HOST']}"}]
+    config["session"] = {
+        "secret": secret_file(sec, "session_secret"),
+        "expiration": "1 day",
+        "inactivity": "12 hours",
+        "remember_me": "1 month",
+        "cookies": cookies,
+    }
+    config["regulation"] = {"max_retries": 5, "find_time": "10 minutes", "ban_time": "15 minutes"}
+    config["storage"] = {"encryption_key": secret_file(sec, "storage_encryption_key"), "local": {"path": "/config/db.sqlite3"}}
+
+    if dev:
+        config["notifier"] = {"smtp": {"address": "smtp://mailpit:1025", "sender": f"{edge_name} <accesso@homelab.local>",
+                                       "disable_require_tls": True}}
+    else:
+        host = env.get("SMTP_HOST", "").strip()
+        if not host:
+            sys.exit("Manca SMTP_HOST in .env: Authelia manda i codici per registrare le passkey e reimpostare la password.")
+        port = env.get("SMTP_PORT", "587").strip() or "587"
+        scheme = "submissions" if port == "465" else "submission" if port == "587" else "smtp"
+        smtp = {"address": f"{scheme}://{host}:{port}",
+                "sender": f"{edge_name} <{env.get('SMTP_FROM') or 'noreply@' + env['BASE_DOMAIN']}>"}
+        if env.get("SMTP_USERNAME"):
+            smtp["username"] = env["SMTP_USERNAME"]
+            smtp["password"] = env.get("SMTP_PASSWORD", "")
+        config["notifier"] = {"smtp": smtp}
+
+    # OpenID Connect: per ogni servizio una regola (solo il suo gruppo entra), i dati nei token e il client.
+    if not (sec / "oidc_jwks.pem").exists():
+        docker("authelia", "crypto", "pair", "rsa", "generate", "--bits", "2048", "--directory", "/keys",
+               "--file.private-key", "oidc_jwks.pem", "--file.public-key", "oidc_jwks.pub.pem", keys=sec)
+    policies: dict = {}
+    claims_policies: dict = {}
+    scopes: dict = {}
+    clients: list = []
+    for s in (s for s in services if s["type"] == "oidc"):
+        sid = s["id"]
+        policies[sid] = {"default_policy": "deny", "rules": [{"policy": s["policy"], "subject": f"group:{s['group']}"}]}
+        claims_policy: dict = {}
+        if s["id_token_claims"]:
+            claims_policy["id_token"] = s["id_token_claims"]
+        if s["claims"]:
+            claims_policy["custom_claims"] = {claim: {"attribute": claim} for claim in s["claims"]}
+            scopes[sid] = {"claims": list(s["claims"])}
+        plain = secret_file(sec, client_secret_name(sid))
+        client = {
+            "client_id": sid,
+            "client_name": s["name"],
+            "client_secret": client_hash(sec, client_secret_name(sid), plain),
+            "public": False,
+            "authorization_policy": sid,
+            "consent_mode": "implicit",
+        }
+        if s["pkce"]:
+            client.update({"require_pkce": True, "pkce_challenge_method": "S256"})
+        if claims_policy:
+            claims_policies[sid] = claims_policy
+            client["claims_policy"] = sid
+        client.update({
+            "redirect_uris": s["redirect_uris"],
+            "scopes": s["scopes"] + ([sid] if s["claims"] else []),
+            "response_types": ["code"],
+            "grant_types": ["authorization_code"],
+            "token_endpoint_auth_method": s["token_endpoint_auth_method"],
+        })
+        clients.append(client)
+
+    oidc: dict = {
+        "hmac_secret": secret_file(sec, "oidc_hmac_secret"),
+        "jwks": [{"key_id": "homelab-edge", "algorithm": "RS256", "use": "sig",
+                  "key": (sec / "oidc_jwks.pem").read_text(encoding="utf-8")}],
+    }
+    if policies:
+        oidc["authorization_policies"] = policies
+    if claims_policies:
+        oidc["claims_policies"] = claims_policies
+    if scopes:
+        oidc["scopes"] = scopes
+    oidc["clients"] = clients
+    config["identity_providers"] = {"oidc": oidc}
+    return config
+
+
+def data_dir(dev: bool) -> Path:
+    return ROOT / "data" / ("dev" if dev else "prod")
+
+
+def cmd_config(args) -> None:
+    env = settings(args.dev)
+    services = load_services(env, args.dev)
+    data = data_dir(args.dev)
+    sec, conf = data / "secrets", data / "authelia"
+    sec.mkdir(parents=True, exist_ok=True)
+    conf.mkdir(parents=True, exist_ok=True)
+    (data / "lldap").mkdir(exist_ok=True)
+    # Segreti di lldap (li legge dai file *_FILE).
+    secret_file(sec, "lldap_jwt_secret")
+    secret_file(sec, "lldap_key_seed")
+
+    config = build_config(env, services, sec, args.dev)
+    header = ["# Generato da scripts/edge.py da services.toml e .env: non modificare a mano (si riscrive a ogni avvio",
+              "# di setup.sh o dev.sh). Contiene segreti: permessi 600.", ""]
+    out = conf / "configuration.yml"
+    out.write_text("\n".join(header + to_yaml(config)) + "\n", encoding="utf-8")
+    out.chmod(0o600)
+    if not args.dev:
+        # Cartella dei segreti chiusa agli altri utenti; i file montati in lldap (che non gira come root) leggibili.
+        sec.chmod(0o700)
+        for name in ["lldap_admin_password", "lldap_jwt_secret", "lldap_key_seed"]:
+            (sec / name).chmod(0o644)
+    print(f"Configurazione di Authelia scritta in {out.relative_to(ROOT)}")
+    for s in services:
+        kind = "OpenID Connect" if s["type"] == "oidc" else "forward-auth " + ", ".join(s["hosts"])
+        print(f"  {s['id']}: {kind}, gruppo {s['group']}" + (f" (amministratori {s['admin_group']})" if s["admin_group"] else "")
+              + f", {s['policy']}")
+
+
+# --- lldap ------------------------------------------------------------------------------------------------------
+
+def lldap_request(url: str, payload: dict, token: str | None = None) -> dict:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=15) as response:
+        return json.loads(response.read().decode())
+
+
+def lldap_login(base: str, password: str) -> str:
+    # lldap appena avviato può non rispondere ancora: si riprova per un minuto.
+    for attempt in range(30):
+        try:
+            return lldap_request(f"{base}/auth/simple/login", {"username": "admin", "password": password})["token"]
+        except (urllib.error.URLError, ConnectionError) as e:
+            if attempt == 29:
+                sys.exit(f"lldap non risponde su {base}: {e}")
+            time.sleep(2)
+    raise AssertionError
+
+
+def graphql(base: str, token: str, query: str, variables: dict | None = None) -> dict:
+    result = lldap_request(f"{base}/api/graphql", {"query": query, "variables": variables or {}}, token)
+    if result.get("errors"):
+        raise RuntimeError(result["errors"][0].get("message", str(result["errors"])))
+    return result["data"]
+
+
+def cmd_groups(args) -> None:
+    env = settings(args.dev)
+    services = load_services(env, args.dev)
+    sec = data_dir(args.dev) / "secrets"
+    admin_password = (sec / "lldap_admin_password").read_text(encoding="utf-8").strip()
+    base = args.url.rstrip("/")
+    token = lldap_login(base, admin_password)
+
+    groups = {g["displayName"]: g["id"] for g in graphql(base, token, "{ groups { id displayName } }")["groups"]}
+
+    def ensure_group(name: str) -> int:
+        if name not in groups:
+            groups[name] = graphql(base, token, "mutation($n: String!) { createGroup(name: $n) { id } }", {"n": name})["createGroup"]["id"]
+            print(f"Gruppo creato: {name}")
+        return groups[name]
+
+    for s in services:
+        ensure_group(s["group"])
+        if s["admin_group"]:
+            ensure_group(s["admin_group"])
+
+    existing = {u["id"] for u in graphql(base, token, "{ users { id } }")["users"]}
+    for spec in args.user:
+        parts = spec.split(":")
+        if len(parts) != 4:
+            sys.exit(f"Utente non valido (serve id:email:Nome:gruppi): {spec}")
+        uid, email, display, user_groups = parts
+        if uid not in existing:
+            first, _, last = display.partition(" ")
+            graphql(base, token, "mutation($u: CreateUserInput!) { createUser(user: $u) { id } }",
+                    {"u": {"id": uid, "email": email, "displayName": display, "firstName": first, "lastName": last}})
+            print(f"Utente creato: {uid} <{email}>")
+        for group in filter(None, user_groups.split(",")):
+            try:
+                graphql(base, token, "mutation($u: String!, $g: Int!) { addUserToGroup(userId: $u, groupId: $g) { ok } }",
+                        {"u": uid, "g": ensure_group(group)})
+            except RuntimeError as e:
+                # Già nel gruppo: lldap risponde con un errore di vincolo, non è un problema.
+                if "UNIQUE" not in str(e).upper() and "already" not in str(e).lower():
+                    raise
+        if args.password and args.container:
+            subprocess.run(["docker", "exec", args.container, "/app/lldap_set_password", "--base-url", "http://localhost:17170",
+                            "--admin-username", "admin", "--admin-password", admin_password,
+                            "--username", uid, "--password", args.password],
+                           check=True, capture_output=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
+            print(f"Password impostata per {uid}")
+
+
+def cmd_secrets(args) -> None:
+    env = settings(args.dev)
+    sec = data_dir(args.dev) / "secrets"
+    for s in load_services(env, args.dev):
+        if s["type"] != "oidc":
+            continue
+        path = sec / client_secret_name(s["id"])
+        if not path.exists():
+            sys.exit(f"Manca {path}: prima edge.py config")
+        value = path.read_text(encoding="utf-8").strip() if args.show else "(--show per vederlo)"
+        print(f"{s['id']}: client_id {s['id']}, segreto in {path.relative_to(ROOT)} {value}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("config", help="segreti e configurazione di Authelia")
+    p.add_argument("--dev", action="store_true")
+    p.set_defaults(func=cmd_config)
+    p = sub.add_parser("groups", help="gruppi (e utenti) in lldap")
+    p.add_argument("--dev", action="store_true")
+    p.add_argument("--url", default="http://127.0.0.1:17170")
+    p.add_argument("--user", action="append", default=[], help="id:email:Nome visualizzato:gruppo1,gruppo2")
+    p.add_argument("--password", help="password per gli utenti indicati")
+    p.add_argument("--container", help="container lldap in cui impostare la password")
+    p.set_defaults(func=cmd_groups)
+    p = sub.add_parser("secrets", help="segreti dei client OpenID Connect")
+    p.add_argument("--dev", action="store_true")
+    p.add_argument("--show", action="store_true")
+    p.set_defaults(func=cmd_secrets)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
