@@ -1,0 +1,134 @@
+# homelab-edge: ingresso unico del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi (Authelia
+# con utenti e gruppi in lldap). Ogni servizio ha il suo compose, si collega alla rete "edge" e dichiara con le
+# etichette di Traefik i suoi indirizzi: docs/aggiungere-un-servizio.md.
+#
+# Preparazione: cp .env.example .env, compilarlo, poi scripts/setup.sh (configurazione, gruppi, primo amministratore).
+# Avvio:        docker compose up -d
+# Solo la porta 443 deve essere raggiungibile da Internet (inoltrata dal router): il certificato arriva con la sfida
+# TLS-ALPN sulla 443; la porta 80 serve solo a rimandare su HTTPS.
+name: homelab-edge
+
+services:
+  traefik:
+    image: traefik:v3.7.14
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      # I servizi sono raggiunti sulla rete edge anche se ne hanno altre (database, interne).
+      - --providers.docker.network=edge
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      # Certificato per ogni indirizzo dei servizi senza scriverlo nelle loro etichette.
+      - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+      - --entrypoints.websecure.http.tls.options=modern@file
+      # WebSocket di lunga durata (tracker di car-tracking, SignalR di Travel Planner): nessun limite di lettura;
+      # le richieste lente le chiude ogni servizio; connessioni keep-alive inattive chiuse dopo 3 minuti.
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=0
+      - --entrypoints.websecure.transport.respondingtimeouts.idletimeout=180s
+      - --entrypoints.websecure.http2.maxconcurrentstreams=100
+      # Sfida TLS-ALPN: basta la 443 aperta.
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?Imposta ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --log.level=WARN
+      - --accesslog=false
+      - --api.dashboard=false
+    ports:
+      # Solo il rimando a HTTPS: sul router può restare chiusa.
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./data/prod/letsencrypt:/letsencrypt
+    networks:
+      - edge
+
+  # Pagina di accesso e fornitore OpenID Connect su https://AUTH_HOST. La configurazione la genera
+  # scripts/edge.py in data/prod/authelia da services.toml e .env; sessioni, passkey e consensi in SQLite.
+  authelia:
+    image: authelia/authelia:4.39.28
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - ./data/prod/authelia:/config
+    networks:
+      - edge
+      - auth
+    depends_on:
+      - lldap
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.authelia.rule=Host(`${AUTH_HOST:-auth.${BASE_DOMAIN}}`)
+      - traefik.http.routers.authelia.entrypoints=websecure
+      - traefik.http.routers.authelia.middlewares=security-headers@file
+      - traefik.http.services.authelia.loadbalancer.server.port=9091
+      # Middleware per i servizi senza accesso proprio (type = "forward-auth" in services.toml): nelle loro etichette
+      # traefik.http.routers.<nome>.middlewares=authelia@docker. Authelia decide con le regole access_control.
+      - traefik.http.middlewares.authelia.forwardauth.address=http://authelia:9091/api/authz/forward-auth
+      - traefik.http.middlewares.authelia.forwardauth.trustForwardHeader=true
+      - traefik.http.middlewares.authelia.forwardauth.authResponseHeaders=Remote-User,Remote-Groups,Remote-Email,Remote-Name
+
+  # Utenti e gruppi. Pagina web su https://USERS_HOST: prima Authelia (solo il gruppo USERS_ADMIN_GROUP, predefinito
+  # lldap_admin, con passkey), poi l'accesso di lldap con il proprio utente (o "admin", password in data/prod/secrets).
+  lldap:
+    image: lldap/lldap:v0.6.3-alpine
+    restart: unless-stopped
+    environment:
+      UID: ${LLDAP_UID:-1000}
+      GID: ${LLDAP_GID:-1000}
+      TZ: ${TZ:-Europe/Rome}
+      LLDAP_LDAP_BASE_DN: ${LDAP_BASE_DN:-dc=homelab,dc=local}
+      LLDAP_HTTP_URL: https://${USERS_HOST:-utenti.${BASE_DOMAIN}}
+      LLDAP_LDAP_USER_PASS_FILE: /run/secrets/lldap_admin_password
+      LLDAP_JWT_SECRET_FILE: /run/secrets/lldap_jwt_secret
+      LLDAP_KEY_SEED_FILE: /run/secrets/lldap_key_seed
+    # Solo sul server (script di preparazione, tunnel SSH): da fuori si passa da Traefik e Authelia.
+    ports:
+      - "127.0.0.1:17170:17170"
+    volumes:
+      - ./data/prod/lldap:/data
+      - ./data/prod/secrets/lldap_admin_password:/run/secrets/lldap_admin_password:ro
+      - ./data/prod/secrets/lldap_jwt_secret:/run/secrets/lldap_jwt_secret:ro
+      - ./data/prod/secrets/lldap_key_seed:/run/secrets/lldap_key_seed:ro
+    networks:
+      - edge
+      - auth
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.lldap.rule=Host(`${USERS_HOST:-utenti.${BASE_DOMAIN}}`)
+      - traefik.http.routers.lldap.entrypoints=websecure
+      - traefik.http.routers.lldap.middlewares=authelia@docker,security-headers@file
+      - traefik.http.services.lldap.loadbalancer.server.port=17170
+
+  # Ogni notte: copia coerente dei database SQLite di Authelia e lldap e dei segreti in BACKUP_DIR, tenuta
+  # BACKUP_KEEP_DAYS giorni. Backup immediato: docker compose run --rm backup now. Ripristino: scripts/restore.sh.
+  backup:
+    # Python per la copia coerente dei database SQLite (modulo sqlite3), sh e tar di BusyBox per il resto.
+    image: python:3.13.9-alpine3.22
+    restart: unless-stopped
+    entrypoint: ["sh", "/scripts/backup.sh"]
+    environment:
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - ./scripts/backup.sh:/scripts/backup.sh:ro
+      # In scrittura solo per i file temporanei di SQLite durante la copia (-shm/-wal); il backup non cambia i dati.
+      - ./data/prod:/data
+      - ${BACKUP_DIR:-./backups}:/backups
+    network_mode: none
+
+networks:
+  # Rete comune con i servizi: la creano Traefik e Authelia, gli altri compose la usano come esterna
+  # (networks: edge: external: true).
+  edge:
+    name: edge
+  # Authelia e lldap (LDAP sulla 3890) senza passare dalla rete dei servizi.
+  auth:
+    internal: true
