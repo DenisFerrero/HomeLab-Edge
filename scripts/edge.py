@@ -37,6 +37,9 @@ DEV = {
     "USERS_ADMIN_GROUP": "lldap_admin",
     "TOTP_ENABLED": "false",
 }
+# In sviluppo su https://127.0.0.1:9091 le passkey non funzionano (WebAuthn non accetta un indirizzo IP): i servizi
+# chiedono solo la password. DEV_POLICY=two_factor per provare passkey e password su https://auth.edge.localhost:9091.
+DEV_POLICY = os.environ.get("DEV_POLICY", "one_factor")
 
 
 # --- impostazioni e servizi -------------------------------------------------------------------------------------
@@ -97,7 +100,7 @@ def load_services(env: dict[str, str], dev: bool) -> list[dict]:
         kind = spec.get("type", "oidc")
         if kind not in ("oidc", "forward-auth"):
             sys.exit(f"{sid}: type deve essere \"oidc\" o \"forward-auth\"")
-        policy = spec.get("policy", "two_factor")
+        policy = DEV_POLICY if dev else spec.get("policy", "two_factor")
         if policy not in ("one_factor", "two_factor"):
             sys.exit(f"{sid}: policy deve essere \"one_factor\" o \"two_factor\"")
         service = {
@@ -215,7 +218,7 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
     if dev:
         # In sviluppo Authelia serve da sé l'HTTPS (certificato autofirmato): niente Traefik davanti.
         # host.docker.internal: indirizzo con cui i servizi dentro Docker (es. Immich) raggiungono Authelia.
-        sans = "localhost,127.0.0.1,host.docker.internal"
+        sans = "localhost,127.0.0.1,host.docker.internal,auth.edge.localhost"
         marker = sec / "tls.sans"
         if not (sec / "tls.crt").exists() or not marker.exists() or marker.read_text(encoding="utf-8") != sans:
             docker("authelia", "crypto", "certificate", "rsa", "generate", "--common-name", "localhost",
@@ -272,8 +275,10 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
 
     if dev:
         # Authelia non accetta "localhost" come dominio del cookie: si usa 127.0.0.1 (e host.docker.internal per Immich).
+        # edge.localhost: nome (non IP) per provare le passkey, che WebAuthn non accetta su un indirizzo IP.
         cookies = [{"domain": "127.0.0.1", "authelia_url": "https://127.0.0.1:9091"},
-                   {"domain": "host.docker.internal", "authelia_url": "https://host.docker.internal:9091"}]
+                   {"domain": "host.docker.internal", "authelia_url": "https://host.docker.internal:9091"},
+                   {"domain": "edge.localhost", "authelia_url": "https://auth.edge.localhost:9091"}]
     else:
         # Un solo cookie per il dominio principale: entrando in un servizio si è già dentro anche negli altri.
         cookies = [{"domain": env.get("COOKIE_DOMAIN") or env["BASE_DOMAIN"], "authelia_url": f"https://{env['AUTH_HOST']}"}]
