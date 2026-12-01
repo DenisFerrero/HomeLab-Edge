@@ -1,0 +1,6 @@
+# Segreti, configurazione generata, database di Authelia e lldap, certificati, backup: mai nel repository.
+.env
+data/
+backups/
+__pycache__/
+*.pyc

@@ -1,0 +1,3 @@
+# Script e configurazioni girano su Linux: sempre LF, anche da Windows.
+* text=auto eol=lf
+*.png binary
