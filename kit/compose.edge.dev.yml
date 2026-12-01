@@ -1,0 +1,39 @@
+# homelab-edge kit 1.0.0, sviluppo: Authelia, lldap e Mailpit sul PC, senza Traefik (Authelia serve da sé l'HTTPS con
+# un certificato autofirmato). Si usa con "include" dal compose di sviluppo (homelab-edge o un progetto in modalità
+# standalone), nel profilo "standalone"; si prepara e si avvia con dev.sh, che genera la configurazione in data/dev.
+#   Authelia  https://127.0.0.1:9091   (127.0.0.1, non localhost: è il dominio del cookie)
+#   lldap     http://localhost:17170   (utente "admin", password in data/dev/secrets/lldap_admin_password)
+#   Mailpit   http://localhost:8026    (email di Authelia: codici per le passkey, password dimenticata; EDGE_MAILPIT_PORT)
+services:
+  lldap:
+    image: lldap/lldap:v0.6.3-alpine
+    profiles: [standalone]
+    environment:
+      LLDAP_LDAP_BASE_DN: dc=homelab,dc=local
+      LLDAP_LDAP_USER_PASS_FILE: /secrets/lldap_admin_password
+      LLDAP_JWT_SECRET_FILE: /secrets/lldap_jwt_secret
+      LLDAP_KEY_SEED_FILE: /secrets/lldap_key_seed
+    ports:
+      - "17170:17170"
+    volumes:
+      - ./data/dev/lldap:/data
+      - ./data/dev/secrets:/secrets:ro
+
+  authelia:
+    image: authelia/authelia:4.39.28
+    profiles: [standalone]
+    ports:
+      - "9091:9091"
+    volumes:
+      - ./data/dev/authelia:/config
+      - ./data/dev/secrets:/secrets:ro
+    depends_on:
+      - lldap
+      - edge-mailpit
+
+  # Nome diverso da "mailpit": i progetti possono avere già il loro.
+  edge-mailpit:
+    image: axllent/mailpit:v1.21
+    profiles: [standalone]
+    ports:
+      - "${EDGE_MAILPIT_PORT:-8026}:8025"

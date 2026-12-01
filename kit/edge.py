@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
-"""Configurazione di homelab-edge: Authelia (OpenID Connect, regole di accesso) e gruppi in lldap da services.toml.
+"""homelab-edge kit 1.0.0 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
+dalle dichiarazioni dei servizi (file TOML).
 
-Solo libreria standard di Python (3.11+). Chiavi, certificati e hash li produce l'immagine di Authelia (docker run).
+Un solo file, solo libreria standard di Python (3.11+): si copia così com'è (con il resto della cartella kit) nei
+progetti che devono poter avviare da soli Traefik, Authelia e lldap (modalità standalone). Chiavi, certificati e hash
+li produce l'immagine di Authelia (docker run).
 
-  edge.py config  [--dev]   segreti (generati una volta e poi riusati) e data/<ambiente>/authelia/configuration.yml
-  edge.py groups  [--dev]   crea in lldap i gruppi dei servizi (e gli utenti indicati con --user)
-  edge.py secrets [--dev] [--show]   segreto del client OpenID Connect di ogni servizio, da dare al servizio
+  edge.py config     [--dev]           segreti (generati una volta e poi riusati) e configurazione di Authelia
+  edge.py groups     [--dev] [...]     crea in lldap i gruppi dei servizi (e gli utenti indicati con --user)
+  edge.py all-groups [--dev] [--first] gruppi dei servizi separati da virgola (per gli script)
+  edge.py secrets    [--dev] [--show]  segreto del client OpenID Connect di ogni servizio, da dare al servizio
+  edge.py get        CHIAVE [predef.]  valore di un'impostazione con i predefiniti del kit (per gli script)
+  edge.py version
 
-In produzione legge le impostazioni da .env (vedi .env.example); in sviluppo usa valori fissi (docs/sviluppo.md).
+Opzioni comuni:
+  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questo file)
+  --services FILE   dichiarazione dei servizi, ripetibile (predefinito: EDGE_SERVICES nelle impostazioni, file
+                    separati da virgola e relativi alla cartella del file delle impostazioni; altrimenti
+                    ../services.toml rispetto a questo file). Un file può includerne altri: include = ["a.toml"].
+
+Segreti, configurazione generata e database stanno in data/prod e data/dev accanto a questo file. In sviluppo gli
+indirizzi sono fissi (https://127.0.0.1:9091, lldap su localhost:17170).
 """
 import argparse
 import hashlib
@@ -23,9 +36,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+KIT_VERSION = "1.0.0"
 AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
-ROOT = Path(__file__).resolve().parents[1]
-SERVICES_FILE = ROOT / "services.toml"
+KIT_DIR = Path(__file__).resolve().parent
 
 # Valori fissi dell'ambiente di sviluppo: stessi indirizzi che Travel Planner usava con la sua Authelia.
 DEV = {
@@ -44,29 +57,56 @@ DEV_POLICY = os.environ.get("DEV_POLICY", "one_factor")
 
 # --- impostazioni e servizi -------------------------------------------------------------------------------------
 
+def show(path: Path) -> str:
+    """Percorso da mostrare: relativo alla cartella corrente quando possibile."""
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
+def env_file(args) -> Path:
+    if args.env_file:
+        return Path(args.env_file).resolve()
+    if os.environ.get("EDGE_ENV_FILE"):
+        return Path(os.environ["EDGE_ENV_FILE"]).resolve()
+    return KIT_DIR.parent / ".env"
+
+
 def read_env(path: Path) -> dict[str, str]:
-    """File .env semplice (CHIAVE=valore, commenti con #); l'ambiente del processo ha la precedenza."""
-    values: dict[str, str] = {}
+    """File .env semplice (CHIAVE=valore, commenti con #, ${ALTRA} e ${ALTRA:-predefinito} come in docker compose);
+    l'ambiente del processo ha la precedenza."""
+    raw: dict[str, str] = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
-            values[key.strip()] = value.strip().strip('"').strip("'")
-    values.update({k: v for k, v in os.environ.items() if k in values or k.isupper()})
-    return values
+            raw[key.strip()] = value.strip().strip('"').strip("'")
+    raw.update({k: v for k, v in os.environ.items() if k.isupper()})
+
+    def resolve(value: str, depth: int = 0) -> str:
+        def repl(match: re.Match) -> str:
+            name, default = match.group(1), match.group(3)
+            found = raw.get(name, "")
+            return resolve(found, depth + 1) if found and depth < 10 else (default or "")
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}", repl, value)
+
+    return {k: resolve(v) for k, v in raw.items()}
 
 
-def settings(dev: bool) -> dict[str, str]:
-    if dev:
-        return dict(DEV)
-    env = read_env(ROOT / ".env")
+def settings(args) -> dict[str, str]:
+    path = env_file(args)
+    env = read_env(path)
+    env["_ENV_FILE"] = str(path)
+    if args.dev:
+        env.update(DEV)
+        return env
     base = env.get("BASE_DOMAIN", "").strip()
     if not base:
-        sys.exit("Manca BASE_DOMAIN in .env (es. example.com): copia .env.example in .env e compilalo.")
-    env.setdefault("AUTH_HOST", "")
-    env["AUTH_HOST"] = env["AUTH_HOST"] or f"auth.{base}"
+        sys.exit(f"Manca BASE_DOMAIN in {path} (es. example.com): vedi .env.example.")
+    env["AUTH_HOST"] = env.get("AUTH_HOST") or f"auth.{base}"
     env["USERS_HOST"] = env.get("USERS_HOST") or f"utenti.{base}"
     env["LDAP_BASE_DN"] = env.get("LDAP_BASE_DN") or "dc=homelab,dc=local"
     env["EDGE_NAME"] = env.get("EDGE_NAME") or "Homelab"
@@ -75,34 +115,67 @@ def settings(dev: bool) -> dict[str, str]:
     return env
 
 
-def expand(value, env: dict[str, str]):
-    """Sostituisce {VARIABILE} con il valore di .env nelle stringhe (anche dentro liste)."""
+def expand(value, env: dict[str, str], origin: str):
+    """Sostituisce {VARIABILE} con il valore delle impostazioni nelle stringhe (anche dentro liste)."""
     if isinstance(value, list):
-        return [expand(v, env) for v in value]
+        return [expand(v, env, origin) for v in value]
     if not isinstance(value, str):
         return value
 
     def repl(match: re.Match) -> str:
         key = match.group(1)
-        if key not in env or not env[key]:
-            sys.exit(f"services.toml usa {{{key}}}, che manca nelle impostazioni (.env).")
+        if not env.get(key):
+            sys.exit(f"{origin} usa {{{key}}}, che manca nelle impostazioni ({env['_ENV_FILE']}).")
         return env[key]
 
     return re.sub(r"\{([A-Z][A-Z0-9_]*)\}", repl, value)
 
 
-def load_services(env: dict[str, str], dev: bool) -> list[dict]:
-    raw = tomllib.loads(SERVICES_FILE.read_text(encoding="utf-8")).get("services", {})
+def service_files(args, env: dict[str, str]) -> list[Path]:
+    if args.services:
+        return [Path(p).resolve() for p in args.services]
+    listed = [p.strip() for p in env.get("EDGE_SERVICES", "").split(",") if p.strip()]
+    if listed:
+        base = Path(env["_ENV_FILE"]).parent
+        return [(base / p).resolve() for p in listed]
+    return [KIT_DIR.parent / "services.toml"]
+
+
+def read_services(path: Path, found: dict[str, tuple[Path, dict]], chain: tuple[Path, ...] = ()) -> None:
+    """Legge un file di servizi e quelli che include; lo stesso id in due file è un errore."""
+    path = path.resolve()
+    if path in chain:
+        sys.exit(f"Inclusione circolare: {' -> '.join(show(p) for p in chain + (path,))}")
+    if not path.exists():
+        sys.exit(f"File dei servizi non trovato: {show(path)}" + (f" (incluso da {show(chain[-1])})" if chain else ""))
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        sys.exit(f"{show(path)}: {e}")
+    for item in data.get("include", []):
+        read_services(path.parent / item, found, chain + (path,))
+    for sid, spec in data.get("services", {}).items():
+        if sid in found and found[sid][0] != path:
+            sys.exit(f"Il servizio {sid} è dichiarato sia in {show(found[sid][0])} sia in {show(path)}")
+        found[sid] = (path, spec)
+
+
+def load_services(args, env: dict[str, str]) -> list[dict]:
+    found: dict[str, tuple[Path, dict]] = {}
+    for path in service_files(args, env):
+        read_services(path, found)
+    dev = args.dev
     services = []
-    for sid, spec in raw.items():
+    for sid, (path, spec) in found.items():
+        origin = f"{show(path)} [services.{sid}]"
         if not re.fullmatch(r"[a-z][a-z0-9-]*", sid):
-            sys.exit(f"Id di servizio non valido: {sid} (minuscole, cifre e trattini)")
+            sys.exit(f"{origin}: id non valido (minuscole, cifre e trattini)")
         kind = spec.get("type", "oidc")
         if kind not in ("oidc", "forward-auth"):
-            sys.exit(f"{sid}: type deve essere \"oidc\" o \"forward-auth\"")
+            sys.exit(f"{origin}: type deve essere \"oidc\" o \"forward-auth\"")
         policy = DEV_POLICY if dev else spec.get("policy", "two_factor")
         if policy not in ("one_factor", "two_factor"):
-            sys.exit(f"{sid}: policy deve essere \"one_factor\" o \"two_factor\"")
+            sys.exit(f"{origin}: policy deve essere \"one_factor\" o \"two_factor\"")
         service = {
             "id": sid,
             "name": spec.get("name", sid),
@@ -112,14 +185,14 @@ def load_services(env: dict[str, str], dev: bool) -> list[dict]:
             "policy": policy,
         }
         if kind == "forward-auth":
-            hosts = expand(spec.get("hosts", []), env)
-            if not hosts:
-                sys.exit(f"{sid}: un servizio forward-auth ha bisogno di hosts")
+            hosts = expand(spec.get("dev_hosts" if dev else "hosts", []), env, origin)
+            if not hosts and not dev:
+                sys.exit(f"{origin}: un servizio forward-auth ha bisogno di hosts")
             service["hosts"] = hosts
         else:
-            uris = expand(spec.get("dev_redirect_uris" if dev else "redirect_uris", []), env)
+            uris = expand(spec.get("dev_redirect_uris" if dev else "redirect_uris", []), env, origin)
             if not uris:
-                sys.exit(f"{sid}: mancano {'dev_redirect_uris' if dev else 'redirect_uris'}")
+                sys.exit(f"{origin}: mancano {'dev_redirect_uris' if dev else 'redirect_uris'}")
             service.update({
                 "redirect_uris": uris,
                 "scopes": spec.get("scopes", ["openid", "profile", "email", "groups"]),
@@ -132,10 +205,23 @@ def load_services(env: dict[str, str], dev: bool) -> list[dict]:
     return services
 
 
+def all_groups(services: list[dict], env: dict[str, str]) -> list[str]:
+    """Gruppi di tutti i servizi più quello di chi gestisce gli utenti: quelli del primo amministratore."""
+    groups: list[str] = []
+    for s in services:
+        groups += [g for g in (s["group"], s["admin_group"]) if g and g not in groups]
+    if env["USERS_ADMIN_GROUP"] not in groups:
+        groups.append(env["USERS_ADMIN_GROUP"])
+    return groups
+
+
 # --- segreti ----------------------------------------------------------------------------------------------------
 
 def docker(*args: str, keys: Path | None = None) -> str:
     cmd = ["docker", "run", "--rm"]
+    if hasattr(os, "getuid"):
+        # Chiavi e certificati di proprietà di chi lancia lo script (non di root), che poi deve leggerli.
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
     if keys is not None:
         cmd += ["-v", f"{keys.resolve()}:/keys"]
     cmd += [AUTHELIA_IMAGE, *args]
@@ -267,7 +353,7 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
     if not dev:
         rules.append({"domain": env["USERS_HOST"], "policy": "two_factor", "subject": [f"group:{env['USERS_ADMIN_GROUP']}"]})
     for s in services:
-        if s["type"] == "forward-auth":
+        if s["type"] == "forward-auth" and s["hosts"]:
             rules.append({"domain": s["hosts"], "policy": s["policy"], "subject": [f"group:{s['group']}"]})
     # Authelia vuole almeno una regola con "deny" (in sviluppo senza servizi forward-auth non ce ne sono): per OpenID
     # Connect contano comunque le regole dei client.
@@ -293,7 +379,7 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
     config["storage"] = {"encryption_key": secret_file(sec, "storage_encryption_key"), "local": {"path": "/config/db.sqlite3"}}
 
     if dev:
-        config["notifier"] = {"smtp": {"address": "smtp://mailpit:1025", "sender": f"{edge_name} <accesso@homelab.local>",
+        config["notifier"] = {"smtp": {"address": "smtp://edge-mailpit:1025", "sender": f"{edge_name} <accesso@homelab.local>",
                                        "disable_require_tls": True}}
     else:
         host = env.get("SMTP_HOST", "").strip()
@@ -303,6 +389,9 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
         scheme = "submissions" if port == "465" else "submission" if port == "587" else "smtp"
         smtp = {"address": f"{scheme}://{host}:{port}",
                 "sender": f"{edge_name} <{env.get('SMTP_FROM') or 'noreply@' + env['BASE_DOMAIN']}>"}
+        if env.get("SMTP_TLS", "true").lower() == "false":
+            # Server di posta nella rete locale senza TLS (es. un relay): la password non deve passarci.
+            smtp["disable_require_tls"] = True
         if env.get("SMTP_USERNAME"):
             smtp["username"] = env["SMTP_USERNAME"]
             smtp["password"] = env.get("SMTP_PASSWORD", "")
@@ -360,17 +449,21 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
     if scopes:
         oidc["scopes"] = scopes
     oidc["clients"] = clients
-    config["identity_providers"] = {"oidc": oidc}
+    # Authelia non parte con OpenID Connect attivo e nessun client (es. solo servizi forward-auth).
+    if clients:
+        config["identity_providers"] = {"oidc": oidc}
     return config
 
 
+
+
 def data_dir(dev: bool) -> Path:
-    return ROOT / "data" / ("dev" if dev else "prod")
+    return KIT_DIR / "data" / ("dev" if dev else "prod")
 
 
 def cmd_config(args) -> None:
-    env = settings(args.dev)
-    services = load_services(env, args.dev)
+    env = settings(args)
+    services = load_services(args, env)
     data = data_dir(args.dev)
     sec, conf = data / "secrets", data / "authelia"
     sec.mkdir(parents=True, exist_ok=True)
@@ -381,19 +474,27 @@ def cmd_config(args) -> None:
     secret_file(sec, "lldap_key_seed")
 
     config = build_config(env, services, sec, args.dev)
-    header = ["# Generato da scripts/edge.py da services.toml e .env: non modificare a mano (si riscrive a ogni avvio",
-              "# di setup.sh o dev.sh). Contiene segreti: permessi 600.", ""]
+    header = [f"# Generato da edge.py (homelab-edge kit {KIT_VERSION}) dalle dichiarazioni dei servizi e dalle impostazioni:",
+              "# non modificare a mano, si riscrive a ogni preparazione. Contiene segreti: permessi 600.", ""]
     out = conf / "configuration.yml"
     out.write_text("\n".join(header + to_yaml(config)) + "\n", encoding="utf-8")
     out.chmod(0o600)
     if not args.dev:
-        # Cartella dei segreti chiusa agli altri utenti; i file montati in lldap (che non gira come root) leggibili.
+        # Segreti chiusi agli altri utenti. lldap (che non gira come root) legge i suoi da una cartella a parte, copiati
+        # da qui a ogni preparazione: montare singoli file dà problemi con Docker Desktop.
         sec.chmod(0o700)
+        for path in sec.iterdir():
+            path.chmod(0o600)
+        lldap_sec = data / "lldap-secrets"
+        lldap_sec.mkdir(exist_ok=True)
+        lldap_sec.chmod(0o755)
         for name in ["lldap_admin_password", "lldap_jwt_secret", "lldap_key_seed"]:
-            (sec / name).chmod(0o644)
-    print(f"Configurazione di Authelia scritta in {out.relative_to(ROOT)}")
+            target = lldap_sec / name
+            target.write_text((sec / name).read_text(encoding="utf-8"), encoding="utf-8")
+            target.chmod(0o644)
+    print(f"Configurazione di Authelia scritta in {show(out)}")
     for s in services:
-        kind = "OpenID Connect" if s["type"] == "oidc" else "forward-auth " + ", ".join(s["hosts"])
+        kind = "OpenID Connect" if s["type"] == "oidc" else "forward-auth " + (", ".join(s["hosts"]) or "(nessun indirizzo)")
         print(f"  {s['id']}: {kind}, gruppo {s['group']}" + (f" (amministratori {s['admin_group']})" if s["admin_group"] else "")
               + f", {s['policy']}")
 
@@ -429,8 +530,8 @@ def graphql(base: str, token: str, query: str, variables: dict | None = None) ->
 
 
 def cmd_groups(args) -> None:
-    env = settings(args.dev)
-    services = load_services(env, args.dev)
+    env = settings(args)
+    services = load_services(args, env)
     sec = data_dir(args.dev) / "secrets"
     admin_password = (sec / "lldap_admin_password").read_text(encoding="utf-8").strip()
     base = args.url.rstrip("/")
@@ -476,36 +577,61 @@ def cmd_groups(args) -> None:
             print(f"Password impostata per {uid}")
 
 
+def cmd_all_groups(args) -> None:
+    env = settings(args)
+    services = load_services(args, env)
+    if args.first:
+        print(services[0]["group"] if services else "")
+    else:
+        print(",".join(all_groups(services, env)))
+
+
+def cmd_get(args) -> None:
+    """Valore di un'impostazione con i predefiniti del kit: gli script non leggono il .env da sé (in bash "source"
+    non accetta tutto quello che accetta docker compose)."""
+    print(settings(args).get(args.key) or args.default)
+
+
 def cmd_secrets(args) -> None:
-    env = settings(args.dev)
+    env = settings(args)
     sec = data_dir(args.dev) / "secrets"
-    for s in load_services(env, args.dev):
+    for s in load_services(args, env):
         if s["type"] != "oidc":
             continue
         path = sec / client_secret_name(s["id"])
         if not path.exists():
-            sys.exit(f"Manca {path}: prima edge.py config")
+            sys.exit(f"Manca {show(path)}: prima edge.py config")
         value = path.read_text(encoding="utf-8").strip() if args.show else "(--show per vederlo)"
-        print(f"{s['id']}: client_id {s['id']}, segreto in {path.relative_to(ROOT)} {value}")
+        print(f"{s['id']}: client_id {s['id']}, segreto in {show(path)} {value}")
 
 
 def main() -> None:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--dev", action="store_true", help="ambiente di sviluppo (data/dev, indirizzi fissi)")
+    common.add_argument("--env-file", help="file delle impostazioni")
+    common.add_argument("--services", action="append", default=[], help="file con le dichiarazioni dei servizi")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("config", help="segreti e configurazione di Authelia")
-    p.add_argument("--dev", action="store_true")
+    p = sub.add_parser("config", parents=[common], help="segreti e configurazione di Authelia")
     p.set_defaults(func=cmd_config)
-    p = sub.add_parser("groups", help="gruppi (e utenti) in lldap")
-    p.add_argument("--dev", action="store_true")
+    p = sub.add_parser("groups", parents=[common], help="gruppi (e utenti) in lldap")
     p.add_argument("--url", default="http://127.0.0.1:17170")
     p.add_argument("--user", action="append", default=[], help="id:email:Nome visualizzato:gruppo1,gruppo2")
     p.add_argument("--password", help="password per gli utenti indicati")
     p.add_argument("--container", help="container lldap in cui impostare la password")
     p.set_defaults(func=cmd_groups)
-    p = sub.add_parser("secrets", help="segreti dei client OpenID Connect")
-    p.add_argument("--dev", action="store_true")
+    p = sub.add_parser("all-groups", parents=[common], help="gruppi dei servizi, separati da virgola")
+    p.add_argument("--first", action="store_true", help="solo il gruppo del primo servizio (utente di prova bea)")
+    p.set_defaults(func=cmd_all_groups)
+    p = sub.add_parser("get", parents=[common], help="valore di un'impostazione (per gli script)")
+    p.add_argument("key")
+    p.add_argument("default", nargs="?", default="")
+    p.set_defaults(func=cmd_get)
+    p = sub.add_parser("secrets", parents=[common], help="segreti dei client OpenID Connect")
     p.add_argument("--show", action="store_true")
     p.set_defaults(func=cmd_secrets)
+    p = sub.add_parser("version", help="versione del kit")
+    p.set_defaults(func=lambda _: print(f"homelab-edge kit {KIT_VERSION} (Authelia {AUTHELIA_IMAGE.split(':')[-1]})"))
     args = parser.parse_args()
     args.func(args)
 

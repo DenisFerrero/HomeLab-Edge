@@ -1,0 +1,12 @@
+# Travel Planner. Copia provvisoria: con la fase 2 la dichiarazione sta nel repository di Travel Planner
+# (infra/edge/service.toml), che la usa anche nel suo profilo standalone; services.toml includerà quella.
+[services.travel-planner]
+name = "Travel Planner"
+type = "oidc"
+redirect_uris = ["https://{TRAVEL_PLANNER_HOST}/api/auth/oidc/callback"]
+dev_redirect_uris = ["http://localhost:5147/api/auth/oidc/callback"]
+scopes = ["openid", "profile", "email", "groups"]
+token_endpoint_auth_method = "client_secret_basic"
+pkce = true
+# Travel Planner legge gruppi e nome dall'id_token (e decide da sé il ruolo Admin con il gruppo travel-planner-admin).
+id_token_claims = ["groups", "email", "email_verified", "preferred_username", "name"]

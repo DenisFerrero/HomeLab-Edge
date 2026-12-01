@@ -1,5 +1,5 @@
 #!/bin/sh
-# Backup notturno di Authelia e lldap (gira nel container "backup", immagine python:alpine, senza rete).
+# Backup notturno di Authelia e lldap (gira nel container "edge-backup", immagine python:alpine, senza rete).
 #   backup.sh       resta in attesa e fa il backup ogni giorno alle BACKUP_HOUR
 #   backup.sh now   fa subito un backup ed esce
 # Archivio /backups/edge-AAAAMMGG-HHMMSS.tar.gz con:
@@ -68,7 +68,7 @@ run_backup() {
     cat "$errors" >&2
     rm -f /backups/*.part
     write_status false "$(grep -v '^[[:space:]]*$' "$errors" | tail -n 1)"
-    log "Backup non riuscito. Controllare con: docker compose logs backup"
+    log "Backup non riuscito. Controllare con: docker compose logs edge-backup"
     rm -f "$errors"
     return 1
   fi
