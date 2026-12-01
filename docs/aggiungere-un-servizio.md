@@ -1,0 +1,126 @@
+# Aggiungere un servizio
+
+Un servizio dietro homelab-edge ha due parti:
+
+1. la **dichiarazione** per Authelia e lldap (file TOML): chi può entrare, indirizzi di ritorno, dati nei token;
+2. le **etichette di Traefik** nel compose del servizio: indirizzo pubblico e porta interna.
+
+Ci sono due modi di proteggere un servizio:
+
+- **OpenID Connect** (`type = "oidc"`): il servizio ha il suo accesso e manda l'utente ad Authelia (Travel Planner,
+  Immich, car-tracking in futuro). Authelia controlla il gruppo prima di restituire il codice al servizio.
+- **forward-auth** (`type = "forward-auth"`): il servizio non ha un accesso proprio; Traefik chiede ad Authelia
+  prima di ogni richiesta e passa al servizio le intestazioni `Remote-User`, `Remote-Groups`, `Remote-Email`,
+  `Remote-Name` (es. una dashboard).
+
+## 1. Dichiarazione
+
+La dichiarazione sta nel repository del progetto (es. `infra/edge/service.toml`), così la usano allo stesso modo
+homelab-edge e il profilo standalone del progetto ([Modalità standalone](standalone.md)). In homelab-edge la si
+aggiunge a `include` in `services.toml`, con il percorso relativo:
+
+```toml
+include = [
+  "services.d/immich.toml",
+  "../travel-planner/infra/edge/service.toml",
+]
+```
+
+In alternativa si elenca in `EDGE_SERVICES` nel `.env` (file separati da virgola). Per un servizio senza
+repository proprio (come Immich) il file sta in `services.d/`.
+
+### Servizio OpenID Connect
+
+```toml
+[services.car-tracking]
+name = "Car Tracking"                       # mostrato da Authelia
+type = "oidc"
+redirect_uris = ["https://{CAR_TRACKING_HOST}/api/auth/oidc/callback"]
+dev_redirect_uris = ["http://localhost:4000/api/auth/oidc/callback"]
+scopes = ["openid", "profile", "email", "groups"]
+token_endpoint_auth_method = "client_secret_basic"   # o "client_secret_post"
+pkce = true
+id_token_claims = ["groups", "email", "email_verified", "preferred_username", "name"]
+# group = "car-tracking"          predefinito: l'id
+# admin_group = "car-tracking-admin"   predefinito: "<id>-admin"; "" = nessuno
+# policy = "two_factor"           predefinito: password e passkey
+```
+
+Dati calcolati nei token (come `immich_role`):
+
+```toml
+[services.immich.claims]
+immich_role = '"immich-admin" in groups ? "admin" : "user"'
+```
+
+L'espressione è CEL sugli attributi dell'utente (`groups`, `username`, `email`, ...); il servizio riceve il dato
+chiedendo lo scope con il nome dell'id (per Immich `openid profile email immich`).
+
+Dopo `kit/setup.sh`, il servizio si configura con:
+
+| Impostazione | Valore |
+|---|---|
+| Issuer / Authority | `https://AUTH_HOST` (scoperta: `https://AUTH_HOST/.well-known/openid-configuration`) |
+| Client ID | l'id del servizio |
+| Client secret | `kit/data/prod/secrets/oidc_client_<id con _>` (`kit/edge.py secrets --show`) |
+
+Conviene montare il file del segreto nel container (in sola lettura) invece di copiarne il valore.
+
+### Servizio forward-auth
+
+```toml
+[services.grafana]
+name = "Grafana"
+type = "forward-auth"
+hosts = ["grafana.{BASE_DOMAIN}"]
+```
+
+Authelia accetta solo chi è nel gruppo (`grafana`) con la verifica richiesta (`two_factor`); gli altri ricevono
+403.
+
+## 2. Etichette di Traefik
+
+Il servizio si collega alla rete esterna `edge` (in standalone la crea il kit del progetto) e dichiara il suo
+indirizzo:
+
+```yaml
+services:
+  app:
+    image: ...
+    networks: [edge, default]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.car-tracking.rule=Host(`${CAR_TRACKING_HOST}`)
+      - traefik.http.routers.car-tracking.entrypoints=websecure
+      - traefik.http.routers.car-tracking.tls.certresolver=letsencrypt
+      - traefik.http.routers.car-tracking.middlewares=security-headers@file
+      - traefik.http.services.car-tracking.loadbalancer.server.port=4000
+```
+
+Per un servizio forward-auth si aggiunge `authelia@docker` **prima** degli altri middleware:
+
+```yaml
+      - traefik.http.routers.grafana.middlewares=authelia@docker,security-headers@file
+```
+
+Note:
+
+- `tls.certresolver=letsencrypt` è già il predefinito dell'entrypoint `websecure`; scriverlo non cambia niente e
+  rende l'etichetta valida anche altrove.
+- Middleware disponibili per tutti: `security-headers@file`, `compress@file`, `ratelimit@file` (in
+  `kit/traefik-dynamic.yml`), `authelia@docker`. Quelli propri di un servizio si dichiarano nelle sue etichette
+  (`traefik.http.middlewares.<nome>...`) e si usano con `@docker`: car-tracking oggi li ha in un file di Traefik
+  proprio, da portare nelle etichette.
+- I nomi dei router (`car-tracking`) devono essere unici su tutto il server.
+- Traefik ignora i container che non sono ancora "healthy": all'avvio, per qualche secondo, nel log può comparire
+  `middleware "authelia@docker" does not exist`.
+- Servizi con porte TCP proprie (non HTTP) richiedono un entrypoint in più nel kit: oggi non previsto.
+
+## 3. Applicare
+
+```bash
+kit/setup.sh                      # configurazione di Authelia rigenerata, gruppi creati, Authelia riavviata
+docker compose up -d              # nel progetto del servizio
+```
+
+Poi in lldap (`https://USERS_HOST`) si mettono gli utenti nei gruppi `<id>` e, se serve, `<id>-admin`.

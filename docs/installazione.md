@@ -1,0 +1,87 @@
+# Installazione
+
+homelab-edge mette davanti a tutti i servizi del server un solo **Traefik** (HTTPS con Let's Encrypt) e un solo
+accesso: **Authelia** (password e passkey) con utenti e gruppi in **lldap**. I servizi (Travel Planner, Immich,
+car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Docker `edge`.
+
+## Requisiti
+
+- Linux con Docker e il plugin compose (v2.24 o successivo, per `include`), Python 3.11 o successivo.
+- DNS: `AUTH_HOST` (es. `auth.example.com`), `USERS_HOST` (`utenti.example.com`) e gli indirizzi dei servizi
+  puntano al server.
+- Porta **443** raggiungibile da Internet (il certificato arriva con la sfida TLS-ALPN). La 80 serve solo a
+  rimandare su HTTPS e sul router può restare chiusa.
+- Un server di posta (SMTP): Authelia manda il codice per registrare una passkey e quello per reimpostare la
+  password.
+- Nessun altro programma sulle porte 80 e 443 (un servizio che oggi ha il proprio Caddy o Traefik va prima
+  portato dietro homelab-edge).
+
+## Prima installazione
+
+```bash
+git clone <repository> /srv/homelab-edge && cd /srv/homelab-edge
+cp .env.example .env
+nano .env               # dominio, SMTP, primo amministratore (FIRST_ADMIN_*)
+sudo kit/setup.sh       # sudo solo per dare a lldap la sua cartella (LLDAP_UID)
+```
+
+`kit/setup.sh`:
+
+1. genera i segreti (una volta sola) e la configurazione di Authelia in `kit/data/prod/` da `services.toml` e dal
+   `.env`;
+2. avvia lldap e crea i gruppi dei servizi;
+3. crea il primo amministratore in tutti i gruppi e in `lldap_admin` e chiede la sua password (invio per
+   impostarla dopo con "Password dimenticata?");
+4. avvia Traefik, Authelia, lldap e il backup;
+5. stampa dove sono i segreti dei client OpenID Connect da dare ai servizi.
+
+Si rilancia dopo ogni modifica ai servizi o al `.env`: segreti, utenti, gruppi e passkey restano.
+
+Dopo l'avvio:
+
+- `https://AUTH_HOST`: pagina di accesso;
+- `https://USERS_HOST`: utenti e gruppi (solo `lldap_admin`, con passkey; poi l'accesso di lldap con il proprio
+  utente o con `admin`, password in `kit/data/prod/secrets/lldap_admin_password`);
+- `docker compose logs -f traefik authelia`: certificati ed errori.
+
+Il primo accesso di ogni utente: password, poi registrazione della passkey con il codice ricevuto per email
+([Passkey](passkey.md)).
+
+## Impostazioni (.env)
+
+| Variabile | Significato |
+|---|---|
+| `COMPOSE_PROFILES=standalone` | avvia i servizi del kit; in homelab-edge sempre così |
+| `EDGE_EXTERNAL=false` | homelab-edge crea la rete `edge` |
+| `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
+| `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
+| `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |
+| `<SERVIZIO>_HOST` | indirizzi dei servizi usati nelle dichiarazioni (`TRAVEL_PLANNER_HOST`, `IMMICH_HOST`) |
+| `ACME_EMAIL` | email per Let's Encrypt (facoltativa) |
+| `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |
+| `USERS_ADMIN_GROUP` | gruppo che apre la pagina degli utenti (`lldap_admin`) |
+| `LDAP_BASE_DN` | base di lldap; migrando da Travel Planner `dc=travelplanner,dc=local` |
+| `TOTP_ENABLED` | `true` per permettere anche i codici a tempo come secondo fattore |
+| `SMTP_*` | server di posta; `SMTP_TLS=false` solo per un relay locale senza TLS |
+| `FIRST_ADMIN_*` | primo amministratore |
+| `LLDAP_UID`, `LLDAP_GID` | utente con cui gira lldap |
+| `EDGE_BACKUP_DIR`, `EDGE_BACKUP_HOUR`, `EDGE_BACKUP_KEEP_DAYS` | backup notturno |
+
+Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
+
+## Servizi
+
+- [Aggiungere un servizio](aggiungere-un-servizio.md): dichiarazione ed etichette di Traefik.
+- Immich: impostazioni OAuth in `services.d/immich.toml`.
+- Travel Planner: [Migrazione da Travel Planner](migrazione-da-travel-planner.md).
+
+## Aggiornare
+
+```bash
+git pull
+kit/setup.sh            # rigenera la configurazione con le nuove versioni
+docker compose pull && docker compose up -d
+```
+
+Le versioni delle immagini sono fisse in `kit/compose.edge.yml` (e quella di Authelia in `kit/edge.py`, usata per
+generare chiavi e hash): si cambiano insieme.
