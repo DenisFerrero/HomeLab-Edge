@@ -1,0 +1,28 @@
+# Immich (foto). Impostazioni di Immich (Amministrazione > Impostazioni > Autenticazione OAuth):
+#   Issuer URL        https://AUTH_HOST/.well-known/openid-configuration
+#   Client ID         immich
+#   Client Secret     kit/edge.py secrets --show
+#   Scope             openid profile email immich
+#   Role Claim        immich_role
+#   Auto Register     sì; Auto Launch a piacere; Mobile Redirect URI Override no
+[services.immich]
+name = "Immich (foto)"
+type = "oidc"
+redirect_uris = [
+  "https://{IMMICH_HOST}/auth/login",
+  "https://{IMMICH_HOST}/user-settings",
+  "app.immich:///oauth-callback",
+]
+dev_redirect_uris = [
+  "http://localhost:2283/auth/login",
+  "http://localhost:2283/user-settings",
+  "app.immich:///oauth-callback",
+]
+scopes = ["openid", "profile", "email"]
+# Immich manda il segreto nel corpo della richiesta e non usa PKCE.
+token_endpoint_auth_method = "client_secret_post"
+pkce = false
+
+[services.immich.claims]
+# Ruolo in Immich: amministratore chi è nel gruppo immich-admin, altrimenti utente normale.
+immich_role = '"immich-admin" in groups ? "admin" : "user"'
