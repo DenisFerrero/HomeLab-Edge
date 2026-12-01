@@ -4,9 +4,10 @@
 #
 # Ogni progetto tiene la dichiarazione del suo servizio in un file del proprio repository (la stessa che usa il suo
 # profilo standalone): qui la si include con il percorso relativo a questo file, oppure si elenca in EDGE_SERVICES
-# nel .env. Le copie in services.d/ servono finché il progetto non ha la sua (Immich non ne avrà mai una).
+# nel .env. In services.d/ stanno i servizi senza un repository proprio (Immich). I repository stanno accanto a
+# questo (es. Projects/Travel-planner): il nome della cartella conta, sul server come qui.
 include = [
-  "services.d/travel-planner.toml",   # dopo la fase 2 di Travel Planner: "../travel-planner/infra/edge/service.toml"
+  "../Travel-planner/infra/edge/service.toml",
   "services.d/immich.toml",
 ]
 

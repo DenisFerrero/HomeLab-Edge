@@ -148,7 +148,7 @@ homelab-edge senza registrarla di nuovo.
 2. In homelab-edge (appena installato, senza utenti):
     - stesso `LDAP_BASE_DN`, `BASE_DOMAIN` e `AUTH_HOST` del progetto (le passkey sono legate al dominio di
       `AUTH_HOST`; se cambia vanno registrate di nuovo);
-    - `services.toml` include il `service.toml` del progetto (es. `"../travel-planner/infra/edge/service.toml"`) e
+    - `services.toml` include il `service.toml` del progetto (es. `"../Travel-planner/infra/edge/service.toml"`) e
       il `.env` definisce le sue variabili (`TRAVEL_PLANNER_HOST`);
     - ripristino e preparazione:
 

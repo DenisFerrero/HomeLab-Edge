@@ -22,11 +22,12 @@ aggiunge a `include` in `services.toml`, con il percorso relativo:
 ```toml
 include = [
   "services.d/immich.toml",
-  "../travel-planner/infra/edge/service.toml",
+  "../Travel-planner/infra/edge/service.toml",
 ]
 ```
 
-In alternativa si elenca in `EDGE_SERVICES` nel `.env` (file separati da virgola). Per un servizio senza
+Il percorso dipende dal nome della cartella del repository accanto a homelab-edge (sul server Linux anche
+maiuscole e minuscole contano). In alternativa si elenca in `EDGE_SERVICES` nel `.env` (file separati da virgola). Per un servizio senza
 repository proprio (come Immich) il file sta in `services.d/`.
 
 ### Servizio OpenID Connect
