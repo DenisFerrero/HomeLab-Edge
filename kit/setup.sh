@@ -6,25 +6,20 @@
 #      servizi e in USERS_ADMIN_GROUP) e chiede la sua password (vuota = la imposterà con "Reimposta la password?");
 #   4. avvia o riavvia Traefik, Authelia, lldap e il backup.
 # Da rilanciare dopo ogni modifica ai servizi o al .env: segreti, utenti, passkey e gruppi esistenti restano.
-#
-# Variabili (facoltative):
-#   EDGE_ENV_FILE       impostazioni (predefinito: ../.env rispetto a questa cartella)
-#   EDGE_COMPOSE_FILE   compose che include compose.edge.yml (predefinito: ../docker-compose.yml)
 # Vedi docs/installazione.md.
 set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
-export EDGE_ENV_FILE="${EDGE_ENV_FILE:-$KIT/../.env}"
-EDGE_COMPOSE_FILE="${EDGE_COMPOSE_FILE:-$KIT/../docker-compose.yml}"
+ENV_FILE="$KIT/../.env"
 PY="$(command -v python3 || command -v python)"
 
-if [[ ! -f "$EDGE_ENV_FILE" ]]; then
-  echo "Manca $EDGE_ENV_FILE: copia .env.example e compilalo." >&2
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "Manca $ENV_FILE: copia .env.example e compilalo." >&2
   exit 1
 fi
 # Impostazioni lette da edge.py, con i suoi predefiniti (il .env non si legge con "source").
 get() { "$PY" "$KIT/edge.py" get "$@"; }
-COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE")
+COMPOSE=(docker compose -f "$KIT/../docker-compose.yml" --env-file "$ENV_FILE")
 
 "$PY" "$KIT/edge.py" config
 mkdir -p "$KIT/data/prod/letsencrypt"

@@ -22,6 +22,6 @@ for key in [k for k in os.environ if k.isupper() and (k.endswith("_HOST") or k.s
 
 def args(**extra) -> argparse.Namespace:
     """Opzioni comuni degli script, con le impostazioni dei test."""
-    values = {"env_file": str(TEST_ENV), "dev": False, "services": [], "compose": None}
+    values = {"env_file": str(TEST_ENV), "dev": False, "services": []}
     values.update(extra)
     return argparse.Namespace(**values)

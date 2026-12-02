@@ -11,18 +11,18 @@
 # Authelia: https://127.0.0.1:9091 (certificato autofirmato: data/dev/secrets/tls.crt); lldap: http://localhost:17170;
 # email (codici per registrare le passkey): http://localhost:8026 (EDGE_MAILPIT_PORT).
 #
+# Impostazioni (facoltative, per EDGE_SERVICES): ../.env rispetto a questa cartella.
 # Variabili (facoltative):
-#   EDGE_ENV_FILE       impostazioni, per EDGE_SERVICES (predefinito: ../.env rispetto a questa cartella, se c'è)
 #   DEV_POLICY          one_factor (predefinito) o two_factor, per provare le passkey: docs/sviluppo.md
 set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
-export EDGE_ENV_FILE="${EDGE_ENV_FILE:-$KIT/../.env}"
+ENV_FILE="$KIT/../.env"
 PY="$(command -v python3 || command -v python)"
 PASSWORD="${DEV_PASSWORD:-travelplanner-dev}"
 COMPOSE=(docker compose -f "$KIT/../docker-compose.dev.yml")
-if [[ -f "$EDGE_ENV_FILE" ]]; then
-  COMPOSE+=(--env-file "$EDGE_ENV_FILE")
+if [[ -f "$ENV_FILE" ]]; then
+  COMPOSE+=(--env-file "$ENV_FILE")
 fi
 
 "$PY" "$KIT/edge.py" config --dev

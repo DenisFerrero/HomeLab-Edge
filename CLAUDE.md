@@ -8,7 +8,7 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 - `kit/` (Traefik, Authelia, lldap, backup, `dev.sh`) vive **solo qui**: dalla 2.0 non si copia più nei progetti e
   non c'è la modalità standalone. I progetti hanno solo la loro dichiarazione (`service.toml`) e usano homelab-edge
   anche in sviluppo (`kit/dev.sh`, clonato accanto al progetto). `KIT_VERSION` in `edge.py` è la versione di
-  homelab-edge, alzata quando cambia qualcosa che i progetti devono seguire (percorsi dei segreti, reti, gruppi).
+  homelab-edge, scritta in testa alla configurazione generata.
 - `kit/edge.py`: un file, solo libreria standard (Python 3.11+); chiavi, certificati e hash li fa l'immagine di
   Authelia. Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
 - Rete `edge` creata da `kit/compose.edge.yml` (nome fisso, esterna per i progetti); nessun profilo per i servizi
@@ -16,7 +16,6 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 - Dichiarazioni dei servizi: `services.toml` e `services.d/` (`include`); quelle dei progetti stanno nei loro
   repository e si leggono con `optional_include` (un file che manca si salta con un avviso: in sviluppo e nella CI
   non tutti i progetti sono clonati).
-- Variabili del kit con prefisso `EDGE_` quando possono scontrarsi con quelle di un progetto.
 - `database/`: PostgreSQL condiviso (`timescaledb-ha`), l'unico in produzione (i progetti ne hanno uno solo in
   sviluppo e nei test); `database.py` crea da `databases.toml` database, account dedicati (mai superutente,
   `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine di sviluppo di car-tracking.

@@ -68,12 +68,12 @@ Dopo `kit/setup.sh`, il servizio si configura con:
 | Client secret | `kit/data/prod/secrets/oidc_client_<id con _>` (`kit/edge.py secrets --show`) |
 
 Conviene montare il file del segreto nel container (in sola lettura) invece di copiarne il valore. Il file è
-leggibile da tutti (644, dal kit 1.1.1) perché il servizio di solito non gira come root; la cartella `secrets` resta
+leggibile da tutti (644) perché il servizio di solito non gira come root; la cartella `secrets` resta
 chiusa (700) agli altri utenti del server.
 
 Il servizio parla con Authelia anche da server a server (token, chiavi, dati dell'utente) all'indirizzo
 `https://AUTH_HOST`: se il suo container è sulla rete `edge`, quel nome porta direttamente a Traefik (alias della
-rete, dal kit 1.1.0), con il certificato vero e senza passare dal router.
+rete), con il certificato vero e senza passare dal router.
 
 ### Servizio forward-auth
 

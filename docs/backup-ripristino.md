@@ -33,6 +33,3 @@ kit/setup.sh            # gruppi dei servizi aggiunti nel frattempo, avvio di tu
 
 `restore.sh` ferma Authelia e lldap, sposta i dati attuali in `kit/data/prod.prima-del-ripristino-<data>/` (non
 cancella niente), estrae l'archivio, rigenera la configurazione con il `.env` attuale e riavvia.
-
-Lo stesso archivio serve per portare in homelab-edge l'accesso di un progetto che aveva il kit copiato:
-[Migrazione dei progetti](migrazione-progetti.md#da-un-progetto-con-il-kit-copiato).

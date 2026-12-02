@@ -29,7 +29,6 @@ services:
       - lldap
       - edge-mailpit
 
-  # Nome diverso da "mailpit": i progetti possono avere già il loro.
   edge-mailpit:
     image: axllent/mailpit:v1.21
     ports:

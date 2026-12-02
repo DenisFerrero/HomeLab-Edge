@@ -73,5 +73,4 @@ nav:
       - Backup e ripristino: backup-ripristino.md
       - Copia fuori dal server: backup-offsite.md
   - Altro:
-      - Migrazione dei progetti: migrazione-progetti.md
       - Sviluppo: sviluppo.md
