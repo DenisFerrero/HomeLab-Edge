@@ -8,6 +8,15 @@ services:
   traefik:
     image: traefik:v3.7.14
     restart: unless-stopped
+    # Irrobustito (docs/server.md#container-irrobustiti): nessun privilegio guadagnabile, solo la capacità di
+    # aprire le porte 80 e 443, file system in sola lettura (scrive solo i certificati).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
     command:
       - --providers.docker=true
       # API di Docker dal proxy in sola lettura, non dal socket (che equivale a root sul server).
@@ -23,6 +32,11 @@ services:
       # Certificato per ogni indirizzo dei servizi senza scriverlo nelle loro etichette.
       - --entrypoints.websecure.http.tls.certresolver=letsencrypt
       - --entrypoints.websecure.http.tls.options=modern@file
+      # Ogni richiesta HTTPS passa dal filtro AppSec di CrowdSec (crowdsec@file in traefik-dynamic.yml), prima di
+      # qualsiasi servizio: blocca le richieste che sfruttano vulnerabilità note. Plugin caricato in locale
+      # (data/prod/plugins-local, scaricato e verificato da edge.py config), senza Internet all'avvio.
+      - --entrypoints.websecure.http.middlewares=crowdsec@file
+      - --experimental.localplugins.bouncer.modulename=github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
       # WebSocket di lunga durata (tracker di car-tracking, SignalR di Travel Planner): nessun limite di lettura;
       # le richieste lente le chiude ogni servizio; connessioni keep-alive inattive chiuse dopo 3 minuti.
       - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=0
@@ -42,12 +56,16 @@ services:
       - --accesslog=${EDGE_ACCESS_LOG:-false}
       - --api.dashboard=false
     ports:
-      # Solo il rimando a HTTPS: sul router può restare chiusa.
-      - "80:80"
-      - "443:443"
+      # Solo IPv4: con IPv6 Docker passerebbe le connessioni da un suo proxy, e Traefik, CrowdSec e il filtro delle
+      # pagine di amministrazione vedrebbero l'indirizzo interno di Docker invece di quello vero (un attaccante
+      # sembrerebbe in casa). La 80 serve solo al rimando a HTTPS: sul router può restare chiusa.
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       - ./traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
       - ./data/prod/letsencrypt:/letsencrypt
+      - ./data/prod/plugins-local:/plugins-local:ro
+      - ./data/prod/secrets/crowdsec_appsec_key:/secrets/crowdsec_appsec_key:ro
     networks:
       edge:
         # Dentro la rete edge l'indirizzo di Authelia porta a Traefik: i servizi che parlano con Authelia da server a
@@ -56,6 +74,8 @@ services:
         aliases:
           - ${AUTH_HOST:-auth.${BASE_DOMAIN}}
       docker-api:
+      # Filtro AppSec di CrowdSec (security/compose.yml).
+      appsec:
     depends_on:
       - docker-proxy
 
@@ -66,6 +86,14 @@ services:
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
     environment:
       CONTAINERS: 1
       # Informazioni generali di Docker (versione, numero di container): le chiede CrowdSec di homelab-edge prima di
@@ -83,6 +111,24 @@ services:
   authelia:
     image: authelia/authelia:4.39.28
     restart: unless-stopped
+    # L'avvio dell'immagine dà /config a PUID:PGID e passa a quell'utente con su-exec: servono solo queste capacità.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Al posto di quello dell'immagine, che scrive in /app (server.disable_healthcheck nella configurazione).
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9091/api/health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 1m
     environment:
       TZ: ${TZ:-Europe/Rome}
     volumes:
@@ -115,6 +161,18 @@ services:
   lldap:
     image: lldap/lldap:v0.6.3-alpine
     restart: unless-stopped
+    # L'avvio dell'immagine dà la cartella dei dati a LLDAP_UID e poi passa a quell'utente: servono solo
+    # queste capacità, poi lldap gira senza privilegi.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
     environment:
       UID: ${LLDAP_UID:-1000}
       GID: ${LLDAP_GID:-1000}
@@ -148,6 +206,16 @@ services:
     image: python:3.13.9-alpine3.22
     restart: unless-stopped
     entrypoint: ["sh", "/scripts/backup.sh"]
+    # Legge e copia i dati di lldap, che sono di LLDAP_UID: solo la capacità di superare i permessi dei file.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       BACKUP_HOUR: ${EDGE_BACKUP_HOUR:-3}
       BACKUP_KEEP_DAYS: ${EDGE_BACKUP_KEEP_DAYS:-14}

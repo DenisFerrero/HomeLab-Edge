@@ -11,6 +11,11 @@ services:
   gatus:
     image: twinproduction/gatus:v5.38.0
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
     environment:
       TZ: ${TZ:-Europe/Rome}
       # Cartella: Gatus legge tutti i suoi file e li ricarica quando cambiano (i destinatari li riscrive
@@ -45,6 +50,16 @@ services:
     image: python:3.13.9-alpine3.22
     restart: unless-stopped
     command: ["python", "/app/monitor.py", "sync", "--every", "300"]
+    # Scrive in data/ (di chi ha lanciato monitor.py setup): solo la capacità di superare i permessi dei file.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       TZ: ${TZ:-Europe/Rome}
       MONITORING_DATA: /data
