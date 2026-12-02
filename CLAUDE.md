@@ -19,9 +19,16 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine standalone di car-tracking.
 - `updates/` (non nel kit): un solo Watchtower per i servizi dietro homelab-edge, solo container con l'etichetta
   `com.centurylinklabs.watchtower.enable=true`; i progetti tengono il loro Watchtower solo in standalone.
-- Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, rete interna
-  `docker-api`): Traefik e `monitoring-sync` passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
+- Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, `INFO=1`, rete
+  interna `docker-api`): Traefik, `monitoring-sync` e CrowdSec passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
   e cancellare container.
+- `offsite/` (non nel kit): un solo restic per la copia fuori dal server dei backup di tutto il server (profilo
+  `offsite`). Cartelle dal campo `backup` delle dichiarazioni, dentro
+  `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths` e genera la password.
+- `security/` (non nel kit): CrowdSec legge i log di Traefik (`EDGE_ACCESS_LOG=true`) e Authelia da `docker-proxy`;
+  il firewall bouncer è sul server (non in un container), API locale solo su `127.0.0.1`.
+- `monitoring/smart.py` gira sul server (timer di systemd, root) e scrive `monitoring/data/smart.json`, che
+  `monitoring-sync` invia a Gatus con `MONITORING_SMART=true`.
 - `monitoring/` (non nel kit): Gatus. `monitor.py setup` genera i controlli dal campo `health` delle dichiarazioni
   (usa `kit/edge.py` per leggerle) e crea l'account lldap `monitoring-reader` (`lldap_strict_readonly`, mai uno con
   permessi di scrittura); `monitor.py sync` (container `monitoring-sync`, senza kit) riscrive i destinatari dai
@@ -33,6 +40,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 
 ```bash
 python kit/edge.py config --dev && docker compose -f docker-compose.dev.yml --profile standalone config -q
+python offsite/offsite.py show       # cartelle copiate fuori dal server
+pip install -r docs/requirements.txt && mkdocs build --strict    # sito della documentazione (GitHub Pages)
 python database/database.py sql     # istruzioni del database condiviso (setup le esegue)
 python monitoring/monitor.py show    # controlli del monitoraggio e gruppi dei destinatari
 kit/dev.sh            # poi: docker compose -f docker-compose.dev.yml --profile standalone exec authelia \

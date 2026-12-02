@@ -142,6 +142,15 @@ compose_project = "car-tracking"   # predefinito: l'id del servizio
 Con `health` avvisa anche quando un container del progetto compose `compose_project` è non sano (healthcheck, es. un
 backup troppo vecchio) o si riavvia di continuo.
 
+Le cartelle dei backup del servizio, da copiare fuori dal server ([Copia dei backup fuori dal
+server](backup-offsite.md)), relative al file della dichiarazione o assolute, dentro `OFFSITE_ROOT`:
+
+```toml
+backup = ["../volumes/backups"]
+```
+
+Poi `python3 offsite/offsite.py setup`.
+
 Vedi [Monitoraggio](monitoraggio.md#controllare-un-servizio).
 
 ## 5. Applicare

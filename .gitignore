@@ -9,3 +9,7 @@ __pycache__/
 database/data/
 # Monitoraggio: configurazione generata (con gli indirizzi email) e password dell'account di sola lettura
 monitoring/data/
+# Copia fuori dal server: password del repository, chiavi SSH, esito
+offsite/data/
+# Sito della documentazione costruito (mkdocs build)
+site/

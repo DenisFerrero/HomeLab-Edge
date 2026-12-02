@@ -62,21 +62,25 @@ Meglio un indirizzo che controlla anche quello che serve al servizio (il databas
 
 ## Container e dischi
 
-Oltre agli indirizzi `health`, `monitoring-sync` manda a Gatus ogni 5 minuti altri due controlli (avviso dopo 2 invii
+Oltre agli indirizzi `health`, `monitoring-sync` manda a Gatus ogni 5 minuti altri controlli (avviso dopo 2 invii
 falliti di fila, cioè 10 minuti):
 
 - **Container**, per ogni servizio con `health` e per homelab-edge: i container del suo progetto compose
   (`compose_project` nella dichiarazione, predefinito l'id del servizio) **non sani** (healthcheck fallito) o **in
   riavvio continuo**. Così arrivano anche i problemi che non fermano il servizio: il backup notturno di car-tracking,
   di Travel Planner o di Authelia e lldap (`edge-backup`) diventa non sano se l'ultimo non è riuscito o ha più di 26
-  ore. I container fermati a mano non contano.
+  ore, e così la [copia fuori dal server](backup-offsite.md) (`offsite`) e [CrowdSec](crowdsec.md) se la sua API
+  locale non risponde. I container fermati a mano non contano.
 - **Spazio su disco** (gruppo homelab-edge): sotto `MONITORING_DISK_MIN_FREE` (10%) di spazio libero sul disco della
   cartella di homelab-edge o su quello dei dati di Docker (immagini, volumi, log). Un altro disco, per esempio quello
   dei backup, con `MONITORING_DISK_EXTRA=/percorso/assoluto` (montato in sola lettura in `monitoring-sync`).
+- **Dischi (SMART)** (gruppo homelab-edge, con `MONITORING_SMART=true`): un disco che si sta guastando, secondo il
+  controllo orario di `monitoring/smart.py` sul server, o il controllo stesso fermo da più di 3 ore
+  ([Preparazione del server](server.md#salute-dei-dischi-smart)).
 
 L'email dice solo quale controllo è fallito; quali container o quale disco lo mostra la pagina di stato (link
-nell'email). Lo stato dei container lo legge da `docker-proxy`, l'API di Docker in sola lettura del kit: elenco dei
-container e niente altro (non il socket di Docker, che equivale a root sul server). Se `monitoring-sync` si ferma,
+nell'email). Lo stato dei container lo legge da `docker-proxy`, l'API di Docker in sola lettura del kit: container
+e informazioni generali, niente che cambi qualcosa (non il socket di Docker, che equivale a root sul server). Se `monitoring-sync` si ferma,
 dopo 20 minuti senza invii i controlli di homelab-edge falliscono da soli e avvisano `monitoring-admin`.
 
 ## Battito esterno

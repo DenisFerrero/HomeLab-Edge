@@ -1,0 +1,78 @@
+# Sito della documentazione (GitHub Pages): le pagine di docs/.
+#   pip install -r docs/requirements.txt && mkdocs serve
+# Lo pubblica .github/workflows/docs.yml; indirizzo del sito e del repository arrivano dall'ambiente, non sono scritti
+# qui (il repository può cambiare nome).
+site_name: homelab-edge
+site_description: Ingresso unico, accesso comune e servizi di base del server di casa
+site_url: !ENV [DOCS_SITE_URL, ""]
+repo_url: !ENV [DOCS_REPO_URL, ""]
+edit_uri: ""
+docs_dir: docs
+strict: true
+validation:
+  anchors: warn
+  unrecognized_links: warn
+
+theme:
+  name: material
+  language: it
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Tema scuro
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Tema chiaro
+  icon:
+    logo: material/server-network
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+plugins:
+  - search:
+      lang: it
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Server:
+      - Preparazione del server: server.md
+      - Installazione: installazione.md
+      - Aggiornamenti automatici: aggiornamenti.md
+  - Servizi e accesso:
+      - Aggiungere un servizio: aggiungere-un-servizio.md
+      - Gruppi e ruoli: gruppi-e-ruoli.md
+      - Passkey: passkey.md
+      - Database condiviso: database.md
+      - Modalità standalone: standalone.md
+  - Sicurezza e controllo:
+      - Monitoraggio: monitoraggio.md
+      - CrowdSec: crowdsec.md
+  - Backup:
+      - Backup e ripristino: backup-ripristino.md
+      - Copia fuori dal server: backup-offsite.md
+  - Altro:
+      - Migrazione da Travel Planner: migrazione-da-travel-planner.md
+      - Sviluppo: sviluppo.md

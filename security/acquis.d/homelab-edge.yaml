@@ -1,0 +1,15 @@
+# Log letti da CrowdSec: i container di Traefik (registro degli accessi, EDGE_ACCESS_LOG=true) e di Authelia (accessi
+# falliti), dall'API di Docker in sola lettura del kit. Nomi dei container del progetto compose di homelab-edge.
+source: docker
+docker_host: tcp://docker-proxy:2375
+container_name_regexp:
+  - "^/?[^/]+-traefik-[0-9]+$"
+labels:
+  type: traefik
+---
+source: docker
+docker_host: tcp://docker-proxy:2375
+container_name_regexp:
+  - "^/?[^/]+-authelia-[0-9]+$"
+labels:
+  type: authelia

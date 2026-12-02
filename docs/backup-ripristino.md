@@ -13,7 +13,8 @@ Contenuto:
 | `secrets/` | chiavi e segreti, compresi i segreti dei client dei servizi |
 
 Senza `secrets/storage_encryption_key` il database di Authelia non si legge più: l'archivio contiene segreti e va
-copiato fuori dal server solo cifrato. I certificati di Let's Encrypt non ci sono (si rifanno da soli).
+copiato fuori dal server solo cifrato, come fa la [copia dei backup fuori dal server](backup-offsite.md) insieme ai
+backup dei servizi. I certificati di Let's Encrypt non ci sono (si rifanno da soli).
 
 Esito dell'ultimo backup: `kit/backups/last-backup.json` (`{"time": ..., "ok": true, "error": null}`).
 

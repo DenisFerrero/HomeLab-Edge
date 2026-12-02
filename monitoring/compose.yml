@@ -2,8 +2,8 @@
 # servizi con il campo health nella loro dichiarazione, e scrive agli amministratori quando uno smette di rispondere
 # (e quando torna). I destinatari sono gli utenti di lldap: per ogni servizio il suo admin_group, più il gruppo
 # monitoring-admin per tutti. monitoring-sync segnala a Gatus anche i container non sani o in riavvio continuo (backup
-# vecchi compresi) e il disco quasi pieno. Pagina di stato su https://MONITORING_HOST, dietro Authelia (gruppo
-# monitoring).
+# vecchi compresi), il disco quasi pieno e i dischi che si guastano (SMART, MONITORING_SMART=true). Pagina di stato su
+# https://MONITORING_HOST, dietro Authelia (gruppo monitoring).
 # Preparazione: python3 monitoring/monitor.py setup, da rilanciare dopo ogni modifica ai servizi. Guida:
 # docs/monitoraggio.md.
 

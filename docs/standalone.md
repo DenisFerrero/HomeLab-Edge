@@ -193,3 +193,7 @@ Ogni file del kit riporta la versione nell'intestazione. Conviene che tutti i pr
 
 Dal kit 1.2.0 Traefik non monta più il socket di Docker ma passa da `docker-proxy`, e `edge-backup` diventa non sano
 (`docker ps`) se l'ultimo backup non è riuscito o ha più di 26 ore: dopo la copia basta `docker compose up -d`.
+
+Il kit 1.3.0 aggiunge `EDGE_ACCESS_LOG` (registro degli accessi di Traefik, spento se non impostato: serve a
+CrowdSec di homelab-edge) e lascia leggere a `docker-proxy` le informazioni generali di Docker. Nei progetti in
+standalone non cambia nulla: dopo la copia basta `docker compose up -d`.
