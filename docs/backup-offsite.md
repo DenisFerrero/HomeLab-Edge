@@ -15,7 +15,7 @@ Un solo job per tutto il server; le cartelle le dichiarano i servizi:
 | Cartella | Da dove |
 |---|---|
 | `kit/backups` (`EDGE_BACKUP_DIR`) | Authelia e lldap (backup del kit) |
-| `../car-tracking/volumes/backups` | dump di car-tracking (campo `backup` di `edge/service.toml`) |
+| `../car-tracking/workspace/car-tracking/volumes/backups` | dump di car-tracking (campo `backup` di `edge/service.toml`) |
 | `../Travel-planner/infra/backups` | dump e allegati di Travel Planner (`infra/edge/service.toml`) |
 | cartelle di Immich | `services.d/immich.toml`, da attivare (vedi sotto) |
 
