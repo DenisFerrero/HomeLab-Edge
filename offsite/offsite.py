@@ -9,10 +9,7 @@ homelab-edge e i repository dei servizi), montata in sola lettura nel container.
   offsite.py setup [--no-start]   cartelle da copiare, password del repository, creazione del repository, avvio
   offsite.py show                 cartelle e destinazione, senza scrivere nulla
 
-Opzioni comuni:
-  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questa cartella)
-  --compose FILE    compose che include offsite/compose.yml (predefinito: EDGE_COMPOSE_FILE, altrimenti
-                    ../docker-compose.yml)
+Impostazioni in ../.env e compose in ../docker-compose.yml rispetto a questa cartella.
 
 File in data/ accanto a questo file: paths (cartelle viste dal container), secrets/restic_password (senza, la copia
 non si legge più: tenerne una copia fuori dal server), ssh/ (chiave e known_hosts per SFTP), status/last-offsite.json
@@ -42,7 +39,6 @@ def plan(args) -> tuple[dict, Path, list[tuple[str, Path]]]:
     """Impostazioni, OFFSITE_ROOT e cartelle da copiare (origine, percorso sul server)."""
     edge = load_kit()
     args.dev = False
-    args.services = []
     env = edge.settings(args)
     # Come docker compose: un percorso relativo nel .env vale rispetto al compose che lo usa (offsite/compose.yml).
     root = (HERE / (env.get("OFFSITE_ROOT") or "../..")).resolve()
@@ -69,8 +65,7 @@ def container_path(root: Path, folder: Path) -> str:
 
 
 def compose_cmd(args, env: dict) -> list[str]:
-    compose = Path(args.compose or os.environ.get("EDGE_COMPOSE_FILE") or ROOT / "docker-compose.yml")
-    cmd = ["docker", "compose", "-f", str(compose)]
+    cmd = ["docker", "compose", "-f", str(ROOT / "docker-compose.yml")]
     if Path(env["_ENV_FILE"]).exists():
         cmd += ["--env-file", env["_ENV_FILE"]]
     # --profile sostituisce COMPOSE_PROFILES: si ripetono anche quelli del .env.
@@ -140,8 +135,6 @@ def cmd_show(args) -> None:
 
 def main() -> None:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--env-file", help="file delle impostazioni")
-    common.add_argument("--compose", help="compose che include offsite/compose.yml")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("setup", parents=[common], help="cartelle, password, repository, avvio")

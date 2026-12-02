@@ -11,10 +11,7 @@ monitoring-admin), che ricevono anche gli avvisi di Traefik, Authelia, lldap e d
   monitor.py sync [--every N]     (nel container monitoring-sync) ogni N secondi: destinatari da lldap, stato dei
                                   container e spazio sui dischi inviati a Gatus, battito verso MONITORING_HEARTBEAT_URL
 
-Opzioni comuni:
-  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questa cartella)
-  --compose FILE    compose che include monitoring/compose.yml (predefinito: EDGE_COMPOSE_FILE, altrimenti
-                    ../docker-compose.yml)
+Impostazioni in ../.env e compose in ../docker-compose.yml rispetto a questa cartella.
 
 Oltre agli indirizzi health, controlli inviati da monitoring-sync (endpoint esterni di Gatus): per ogni gruppo i
 container del suo progetto compose (campo compose_project della dichiarazione, predefinito l'id del servizio) non sani
@@ -345,7 +342,6 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
     """Impostazioni, destinatari e progetto compose per gruppo (sync.json) e testo di endpoints.yaml."""
     edge = load_kit()
     args.dev = False
-    args.services = []
     env = edge.settings(args)
     found: dict = {}
     for path in edge.service_files(args, env):
@@ -412,8 +408,7 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
 
 
 def compose_cmd(args, env_path: Path) -> list[str]:
-    compose = Path(args.compose or os.environ.get("EDGE_COMPOSE_FILE") or ROOT / "docker-compose.yml")
-    cmd = ["docker", "compose", "-f", str(compose)]
+    cmd = ["docker", "compose", "-f", str(ROOT / "docker-compose.yml")]
     if env_path.exists():
         cmd += ["--env-file", str(env_path)]
     return cmd
@@ -555,8 +550,6 @@ def cmd_sync(args) -> None:
 
 def main() -> None:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--env-file", help="file delle impostazioni")
-    common.add_argument("--compose", help="compose che include monitoring/compose.yml")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("setup", parents=[common], help="controlli, account di sola lettura, destinatari, avvio")

@@ -8,10 +8,7 @@ le istruzioni SQL vanno al superutente con docker compose exec (connessione loca
   database.py sql                      istruzioni SQL che setup eseguirebbe, con le password nascoste
   database.py passwords [--show]       account e file della password di ognuno, da dare ai servizi
 
-Opzioni comuni:
-  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questa cartella)
-  --compose FILE    compose che include database/compose.yml (predefinito: EDGE_COMPOSE_FILE, altrimenti
-                    ../docker-compose.yml)
+Impostazioni in ../.env e compose in ../docker-compose.yml rispetto a questa cartella.
   --databases FILE  dichiarazioni (predefinito: ../databases.toml)
 
 Password in data/secrets accanto a questo file: postgres_password (superutente, usata solo alla prima preparazione
@@ -132,15 +129,9 @@ def script(databases: list[dict], passwords: dict[str, str]) -> str:
     return "\n".join(out) + "\n"
 
 
-def settings(args) -> tuple[Path, Path]:
-    env = Path(args.env_file or os.environ.get("EDGE_ENV_FILE") or ROOT / ".env")
-    compose = Path(args.compose or os.environ.get("EDGE_COMPOSE_FILE") or ROOT / "docker-compose.yml")
-    return env, compose
-
-
 def compose_cmd(args) -> list[str]:
-    env, compose = settings(args)
-    cmd = ["docker", "compose", "-f", str(compose)]
+    env = ROOT / ".env"
+    cmd = ["docker", "compose", "-f", str(ROOT / "docker-compose.yml")]
     if env.exists():
         cmd += ["--env-file", str(env)]
     return cmd
@@ -190,8 +181,6 @@ def cmd_passwords(args) -> None:
 
 def main() -> None:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--env-file", help="file delle impostazioni")
-    common.add_argument("--compose", help="compose che include database/compose.yml")
     common.add_argument("--databases", default=str(ROOT / "databases.toml"), help="dichiarazioni dei database")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)

@@ -11,15 +11,11 @@ Un solo file, solo libreria standard di Python (3.11+). Chiavi, certificati e ha
                                        di accesso, senza i gruppi degli amministratori
   edge.py secrets    [--dev] [--show]  segreto del client OpenID Connect di ogni servizio, da dare al servizio
   edge.py get        CHIAVE [predef.]  valore di un'impostazione con i predefiniti del kit (per gli script)
-  edge.py version
 
-Opzioni comuni:
-  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questo file)
-  --services FILE   dichiarazione dei servizi, ripetibile (predefinito: EDGE_SERVICES nelle impostazioni, file
-                    separati da virgola e relativi alla cartella del file delle impostazioni; altrimenti
-                    ../services.toml rispetto a questo file). Un file può includerne altri: include = ["a.toml"];
-                    optional_include per quelli che possono mancare (i repository dei progetti accanto a
-                    homelab-edge: sul PC di sviluppo magari ce n'è uno solo), saltati con un avviso.
+Impostazioni in ../.env rispetto a questo file. Dichiarazioni dei servizi: EDGE_SERVICES nelle impostazioni (file
+separati da virgola e relativi alla cartella del .env), altrimenti ../services.toml. Un file può includerne altri:
+include = ["a.toml"]; optional_include per quelli che possono mancare (i repository dei progetti accanto a
+homelab-edge: sul PC di sviluppo magari ce n'è uno solo), saltati con un avviso.
 
 Segreti, configurazione generata e database stanno in data/prod e data/dev accanto a questo file. In sviluppo gli
 indirizzi sono fissi (https://127.0.0.1:9091, lldap su localhost:17170).
@@ -38,12 +34,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# Versione di homelab-edge, scritta nella configurazione generata. Dalla 2.0.0 il kit non si copia più nei progetti.
+# Versione di homelab-edge, scritta nella configurazione generata.
 KIT_VERSION = "2.0.0"
 AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
 
-# Valori fissi dell'ambiente di sviluppo: stessi indirizzi che Travel Planner usava con la sua Authelia.
+# Valori fissi dell'ambiente di sviluppo.
 DEV = {
     "BASE_DOMAIN": "127.0.0.1",
     "AUTH_HOST": "127.0.0.1:9091",
@@ -69,10 +65,9 @@ def show(path: Path) -> str:
 
 
 def env_file(args) -> Path:
-    if args.env_file:
+    # args.env_file (e args.services in service_files) li indicano solo i test.
+    if getattr(args, "env_file", None):
         return Path(args.env_file).resolve()
-    if os.environ.get("EDGE_ENV_FILE"):
-        return Path(os.environ["EDGE_ENV_FILE"]).resolve()
     return KIT_DIR.parent / ".env"
 
 
@@ -135,7 +130,7 @@ def expand(value, env: dict[str, str], origin: str):
 
 
 def service_files(args, env: dict[str, str]) -> list[Path]:
-    if args.services:
+    if getattr(args, "services", None):
         return [Path(p).resolve() for p in args.services]
     listed = [p.strip() for p in env.get("EDGE_SERVICES", "").split(",") if p.strip()]
     if listed:
@@ -375,7 +370,7 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
                    {"domain": "edge.localhost", "authelia_url": "https://auth.edge.localhost:9091"}]
     else:
         # Un solo cookie per il dominio principale: entrando in un servizio si è già dentro anche negli altri.
-        cookies = [{"domain": env.get("COOKIE_DOMAIN") or env["BASE_DOMAIN"], "authelia_url": f"https://{env['AUTH_HOST']}"}]
+        cookies = [{"domain": env["BASE_DOMAIN"], "authelia_url": f"https://{env['AUTH_HOST']}"}]
     config["session"] = {
         "secret": secret_file(sec, "session_secret"),
         "expiration": "1 day",
@@ -461,8 +456,6 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
     if clients:
         config["identity_providers"] = {"oidc": oidc}
     return config
-
-
 
 
 def data_dir(dev: bool) -> Path:
@@ -621,8 +614,6 @@ def cmd_secrets(args) -> None:
 def main() -> None:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dev", action="store_true", help="ambiente di sviluppo (data/dev, indirizzi fissi)")
-    common.add_argument("--env-file", help="file delle impostazioni")
-    common.add_argument("--services", action="append", default=[], help="file con le dichiarazioni dei servizi")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("config", parents=[common], help="segreti e configurazione di Authelia")
@@ -643,8 +634,6 @@ def main() -> None:
     p = sub.add_parser("secrets", parents=[common], help="segreti dei client OpenID Connect")
     p.add_argument("--show", action="store_true")
     p.set_defaults(func=cmd_secrets)
-    p = sub.add_parser("version", help="versione del kit")
-    p.set_defaults(func=lambda _: print(f"homelab-edge {KIT_VERSION} (Authelia {AUTHELIA_IMAGE.split(':')[-1]})"))
     args = parser.parse_args()
     args.func(args)
 

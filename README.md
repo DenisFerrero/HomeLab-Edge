@@ -22,7 +22,7 @@ python3 monitoring/monitor.py setup
   (`docs/monitoraggio.md`);
 - `offsite/`: copia cifrata dei backup fuori dal server con restic (`docs/backup-offsite.md`);
 - `security/`: CrowdSec (`docs/crowdsec.md`);
-- `docs/`: preparazione del server, installazione, servizi, gruppi, passkey, backup, migrazione, sviluppo (parti da
+- `docs/`: preparazione del server, installazione, servizi, gruppi, passkey, backup, sviluppo (parti da
   `docs/index.md`); pubblicata come sito con GitHub Pages (`mkdocs.yml`, `.github/workflows/docs.yml`).
 
 Sviluppo: `kit/dev.sh` (Authelia su `https://127.0.0.1:9091`, lldap su `http://localhost:17170`).

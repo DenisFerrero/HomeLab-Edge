@@ -3,16 +3,11 @@
 #   restore.sh <archivio>
 # Ferma Authelia e lldap, sposta i dati attuali in data/prod.prima-del-ripristino-<data> (non cancella niente),
 # estrae l'archivio in data/prod, rigenera la configurazione (che dipende anche dal .env attuale) e riavvia.
-# Serve anche per portare in homelab-edge l'accesso di un progetto con il kit copiato (docs/migrazione-progetti.md).
-#
-# Variabili come setup.sh: EDGE_ENV_FILE, EDGE_COMPOSE_FILE.
 set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
-export EDGE_ENV_FILE="${EDGE_ENV_FILE:-$KIT/../.env}"
-EDGE_COMPOSE_FILE="${EDGE_COMPOSE_FILE:-$KIT/../docker-compose.yml}"
 PY="$(command -v python3 || command -v python)"
-COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE")
+COMPOSE=(docker compose -f "$KIT/../docker-compose.yml" --env-file "$KIT/../.env")
 
 archive="${1:-}"
 if [[ -z "$archive" || ! -f "$archive" ]]; then

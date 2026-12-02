@@ -42,7 +42,7 @@ volumes:
     name: homelab-db-data
 
 networks:
-  # I progetti la dichiarano esterna (DATABASE_EXTERNAL=true nei loro .env).
+  # I progetti la dichiarano esterna.
   homelab-db:
     name: homelab-db
     internal: true

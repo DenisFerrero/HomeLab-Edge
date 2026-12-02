@@ -74,7 +74,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `ACME_EMAIL` | email per Let's Encrypt (facoltativa) |
 | `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |
 | `USERS_ADMIN_GROUP` | gruppo che apre la pagina degli utenti (`lldap_admin`) |
-| `LDAP_BASE_DN` | base di lldap; migrando da Travel Planner `dc=travelplanner,dc=local` |
+| `LDAP_BASE_DN` | base di lldap |
 | `TOTP_ENABLED` | `true` per permettere anche i codici a tempo come secondo fattore |
 | `SMTP_*` | server di posta; `SMTP_TLS=false` solo per un relay locale senza TLS |
 | `FIRST_ADMIN_*` | primo amministratore |
@@ -95,7 +95,6 @@ Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), co
 
 - [Aggiungere un servizio](aggiungere-un-servizio.md): dichiarazione ed etichette di Traefik.
 - Immich: impostazioni OAuth in `services.d/immich.toml`.
-- Travel Planner fino alla M42 o un progetto con il kit copiato: [Migrazione dei progetti](migrazione-progetti.md).
 
 ## Aggiornare
 

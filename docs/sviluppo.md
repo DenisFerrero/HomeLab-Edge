@@ -1,8 +1,7 @@
 # Sviluppo
 
 Un solo ambiente di sviluppo per tutti i progetti: Authelia, lldap e Mailpit sul PC, con i servizi di
-`services.toml` (i progetti clonati accanto a homelab-edge, Immich e il monitoraggio). Stessi indirizzi, utenti e
-password che Travel Planner aveva con la sua Authelia.
+`services.toml` (i progetti clonati accanto a homelab-edge, Immich e il monitoraggio).
 
 ```bash
 kit/dev.sh
@@ -12,7 +11,7 @@ kit/dev.sh
 |---|---|
 | Authelia | `https://127.0.0.1:9091` (certificato autofirmato `kit/data/dev/secrets/tls.crt`, da accettare una volta nel browser) |
 | lldap | `http://localhost:17170` (utente `admin`, password in `kit/data/dev/secrets/lldap_admin_password`) |
-| Email di Authelia (Mailpit) | `http://localhost:8026` (`EDGE_MAILPIT_PORT`; la 8025 è spesso del Mailpit del progetto) |
+| Email di Authelia (Mailpit) | `http://localhost:8026` (`EDGE_MAILPIT_PORT`) |
 
 Utenti, password `travelplanner-dev` (`DEV_PASSWORD`):
 
