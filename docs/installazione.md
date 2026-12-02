@@ -15,7 +15,8 @@ car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Dock
   password, il monitoraggio gli avvisi.
 - Nessun altro programma sulle porte 80 e 443 (un servizio che oggi ha il proprio Caddy o Traefik va prima
   portato dietro homelab-edge).
-- Log di Docker con un limite di dimensione ([Preparazione del server](server.md)).
+- Server preparato ([Preparazione del server](server.md)): aggiornamenti automatici, SSH solo con chiavi, firewall,
+  log di Docker con un limite di dimensione.
 
 ## Prima installazione
 
@@ -27,6 +28,10 @@ sudo kit/setup.sh       # sudo solo per dare a lldap la sua cartella (LLDAP_UID)
 python3 database/database.py setup   # database condiviso: database e account dedicati dei servizi
 python3 monitoring/monitor.py setup  # monitoraggio: controlli e avvisi agli amministratori
 ```
+
+Poi, quando servono: il firewall bouncer di [CrowdSec](crowdsec.md) sul server (CrowdSec parte con
+`docker compose up -d`) e la [copia dei backup fuori dal server](backup-offsite.md) (`python3 offsite/offsite.py
+setup`).
 
 `kit/setup.sh`:
 
@@ -80,6 +85,9 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `UPDATES_SCHEDULE`, `UPDATES_NOTIFICATION_URL` | aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
 | `MONITORING_HOST`, `MONITORING_INTERVAL`, `MONITORING_HEARTBEAT_URL` | pagina di stato, frequenza dei controlli, battito esterno ([Monitoraggio](monitoraggio.md)) |
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
+| `MONITORING_SMART` | `true` per gli avvisi sulla salute dei dischi ([Preparazione del server](server.md#salute-dei-dischi-smart)) |
+| `OFFSITE_*` | copia dei backup fuori dal server ([Copia dei backup fuori dal server](backup-offsite.md)) |
+| `EDGE_ACCESS_LOG`, `CROWDSEC_BOUNCER_KEY`, `CROWDSEC_API_PORT` | registro degli accessi di Traefik e chiave del firewall bouncer ([CrowdSec](crowdsec.md)) |
 
 Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
 
@@ -96,6 +104,7 @@ git pull
 kit/setup.sh            # rigenera la configurazione con le nuove versioni
 python3 database/database.py setup --no-start
 python3 monitoring/monitor.py setup --no-start
+python3 offsite/offsite.py setup --no-start     # se la copia fuori dal server è attiva
 docker compose pull && docker compose up -d
 ```
 

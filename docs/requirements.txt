@@ -1,0 +1,3 @@
+# Sito della documentazione; versioni esatte, pubblicate da almeno 14 giorni (le stesse di car-tracking).
+mkdocs==1.6.1
+mkdocs-material==9.8.1

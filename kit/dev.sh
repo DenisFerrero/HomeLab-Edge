@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# homelab-edge kit 1.2.0 - ambiente di sviluppo: genera la configurazione in data/dev, avvia lldap, Authelia e Mailpit
+# homelab-edge kit 1.3.0 - ambiente di sviluppo: genera la configurazione in data/dev, avvia lldap, Authelia e Mailpit
 # e crea i gruppi dei servizi e gli utenti di prova. Si può rilanciare (es. dopo aver cambiato i servizi): segreti,
 # utenti e passkey restano.
 #

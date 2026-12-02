@@ -33,6 +33,8 @@ include = [
 #   compose_project  progetto compose dei container del servizio (predefinito: l'id): con health, il monitoraggio
 #                  avvisa anche quando uno di questi container è non sano (healthcheck, es. backup vecchio) o si
 #                  riavvia di continuo.
+#   backup         cartelle dei backup del servizio da copiare fuori dal server (offsite/, docs/backup-offsite.md):
+#                  relative a questo file o assolute, dentro OFFSITE_ROOT. Il kit dei progetti in standalone lo ignora.
 #
 # Nei valori {VARIABILE} si sostituisce con il valore del .env (es. {TRAVEL_PLANNER_HOST}): usare nomi del tipo
 # <SERVIZIO>_HOST, da definire sia qui sia nel .env del profilo standalone del progetto.

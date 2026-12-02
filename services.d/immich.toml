@@ -26,6 +26,10 @@ pkce = false
 health = ["http://immich_server:2283/api/server/ping"]
 # Progetto compose di Immich ("name:" del suo docker-compose.yml): container non sani o in riavvio continuo.
 compose_project = "immich"
+# Copia fuori dal server (docs/backup-offsite.md): i dump del database che Immich fa da sé (UPLOAD_LOCATION/backups)
+# e, se c'è spazio a destinazione, le foto (UPLOAD_LOCATION: library, upload, profile). Percorsi del server, dentro
+# OFFSITE_ROOT; togliere il commento quando Immich è installato.
+# backup = ["/srv/immich/library/backups", "/srv/immich/library/library", "/srv/immich/library/upload", "/srv/immich/library/profile"]
 
 [services.immich.claims]
 # Ruolo in Immich: amministratore chi è nel gruppo immich-admin, altrimenti utente normale.

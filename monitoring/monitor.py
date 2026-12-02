@@ -18,7 +18,8 @@ Opzioni comuni:
 
 Oltre agli indirizzi health, controlli inviati da monitoring-sync (endpoint esterni di Gatus): per ogni gruppo i
 container del suo progetto compose (campo compose_project della dichiarazione, predefinito l'id del servizio) non sani
-o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi.
+o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi e, con MONITORING_SMART=true, la salute dei
+dischi (data/smart.json, scritto da smart.py sul server).
 
 File in data/ accanto a questo file: config/ (configurazione di Gatus: endpoints.yaml da setup, alerting.yaml da sync),
 sync.json (gruppi lldap e progetto compose di ogni gruppo di controlli), secrets/lldap_password (account
@@ -50,6 +51,10 @@ INFRA_GROUP = "homelab-edge"
 # Controlli inviati da monitoring-sync (endpoint esterni di Gatus).
 CONTAINERS = "Container"
 DISKS = "Spazio su disco"
+SMART = "Dischi (SMART)"
+# Risultato di smart.py (timer di systemd sul server, ogni ora): più vecchio di così, il controllo è fermo.
+SMART_RESULT = DATA / "smart.json"
+SMART_MAX_AGE = 3 * 3600
 # Dischi visti dal container monitoring-sync: percorso, descrizione (stesso disco contato una volta).
 DISK_PATHS = [("/data", "cartella di homelab-edge"), ("/disks/docker", "dati di Docker"), ("/disks/extra", None)]
 # Controlli dell'ingresso e del database condiviso, sempre presenti: nome, indirizzo sulla rete edge o homelab-db.
@@ -222,6 +227,19 @@ def disk_problems(min_free: float, extra: str) -> list[str]:
     return problems
 
 
+def smart_problems() -> list[str]:
+    """Problemi trovati dall'ultimo controllo di smart.py, o il controllo stesso fermo."""
+    try:
+        result = json.loads(SMART_RESULT.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ["controllo SMART mai eseguito: sudo python3 monitoring/smart.py install"]
+    except ValueError:
+        return ["data/smart.json illeggibile"]
+    if time.time() - SMART_RESULT.stat().st_mtime > SMART_MAX_AGE:
+        return [f"controllo SMART fermo dal {result.get('time', '?')}: systemctl status homelab-smart.timer"]
+    return result.get("problems", [])
+
+
 def push(gatus: str, token: str, group: str, name: str, problems: list[str]) -> None:
     params = {"success": "false" if problems else "true"}
     if problems:
@@ -239,6 +257,8 @@ def report(gatus: str, docker: str, plan_data: dict) -> None:
     disks = disk_problems(float(os.environ.get("MONITORING_DISK_MIN_FREE") or 10),
                           os.environ.get("MONITORING_DISK_EXTRA", ""))
     push(gatus, token, INFRA_GROUP, DISKS, disks)
+    if plan_data.get("smart"):
+        push(gatus, token, INFRA_GROUP, SMART, smart_problems())
     try:
         with urllib.request.urlopen(f"{docker}/containers/json?all=1", timeout=15) as response:
             containers = json.loads(response.read())
@@ -287,11 +307,17 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
                                   "Container di homelab-edge non sani o in riavvio continuo (backup compresi)." + page)
     external += external_endpoint(DISKS, INFRA_GROUP, token, True,
                                   f"Disco quasi pieno (meno del {env.get('MONITORING_DISK_MIN_FREE') or 10}% libero)." + page)
-    recipients = {"default": [admin], "groups": {},
+    smart = env.get("MONITORING_SMART", "false").lower() == "true"
+    if smart:
+        external += external_endpoint(SMART, INFRA_GROUP, token, True,
+                                      "Un disco del server si sta guastando o il controllo SMART è fermo." + page)
+    recipients = {"default": [admin], "groups": {}, "smart": smart,
                   "projects": {INFRA_GROUP: env.get("COMPOSE_PROJECT_NAME") or "homelab-edge"}}
     checks = [(INFRA_GROUP, name, url) for name, url in INFRA]
     checks += [(INFRA_GROUP, CONTAINERS, f"container del progetto {recipients['projects'][INFRA_GROUP]}"),
                (INFRA_GROUP, DISKS, "dischi di homelab-edge e di Docker")]
+    if smart:
+        checks.append((INFRA_GROUP, SMART, "data/smart.json (monitoring/smart.py, ogni ora)"))
     for sid, (path, spec) in found.items():
         urls = spec.get("health", [])
         if isinstance(urls, str):

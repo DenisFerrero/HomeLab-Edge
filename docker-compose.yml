@@ -5,8 +5,9 @@
 # Tutto sta in kit/, la stessa cartella che i progetti copiano per la modalità standalone (docs/standalone.md).
 # In più il database PostgreSQL condiviso dai servizi (database/, docs/database.md), un solo Watchtower per gli
 # aggiornamenti dei loro container (updates/, docs/aggiornamenti.md) e il monitoraggio con gli avvisi agli
-# amministratori (monitoring/, docs/monitoraggio.md), che i progetti non copiano: in standalone hanno i loro database e
-# Watchtower.
+# amministratori (monitoring/, docs/monitoraggio.md), la copia dei backup fuori dal server (offsite/,
+# docs/backup-offsite.md) e CrowdSec contro gli attacchi (security/, docs/crowdsec.md), che i progetti non copiano: in
+# standalone hanno i loro database e Watchtower.
 # Preparazione: cp .env.example .env, compilarlo, poi kit/setup.sh, python3 database/database.py setup e
 # python3 monitoring/monitor.py setup. Avvio: docker compose up -d (il .env attiva il profilo "standalone" con
 # COMPOSE_PROFILES).
@@ -17,3 +18,5 @@ include:
   - database/compose.yml
   - updates/compose.yml
   - monitoring/compose.yml
+  - offsite/compose.yml
+  - security/compose.yml

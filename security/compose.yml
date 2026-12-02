@@ -1,0 +1,50 @@
+# Protezione dagli attacchi: CrowdSec legge i log di Traefik (accessi, EDGE_ACCESS_LOG=true) e di Authelia (accessi
+# falliti) dall'API di Docker in sola lettura, riconosce scansioni, forza bruta sulle password e sfruttamento di
+# vulnerabilità note, e decide i blocchi; li applica il firewall bouncer installato sul server, che scarta il traffico
+# degli indirizzi bloccati prima che arrivi a Traefik. In più la lista comunitaria degli indirizzi già visti attaccare
+# altri server. Gli indirizzi della rete locale e della VPN non vengono mai bloccati.
+# Guida: docs/crowdsec.md.
+
+services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.2
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      # Regole e lettori dei log: sistema (con l'elenco degli indirizzi privati da non bloccare), Traefik con gli
+      # attacchi HTTP generici e le vulnerabilità note, Authelia.
+      COLLECTIONS: crowdsecurity/linux crowdsecurity/traefik crowdsecurity/http-cve LePresidente/authelia
+      # Chiave del firewall bouncer del server (registrato con il nome "firewall"): la stessa nel suo file di
+      # configurazione.
+      BOUNCER_KEY_firewall: ${CROWDSEC_BOUNCER_KEY:-}
+    volumes:
+      # Quali log leggere: container di Traefik e Authelia, dal proxy dell'API di Docker.
+      - ./acquis.d/homelab-edge.yaml:/etc/crowdsec/acquis.d/homelab-edge.yaml:ro
+      - config:/etc/crowdsec
+      - data:/var/lib/crowdsec/data
+    ports:
+      # API locale solo per il firewall bouncer sul server, mai dalla rete.
+      - "127.0.0.1:${CROWDSEC_API_PORT:-8180}:8080"
+    # docker-api: log dei container (in sola lettura); security: Internet per aggiornare le regole e la lista
+    # comunitaria.
+    networks:
+      - docker-api
+      - security
+    depends_on:
+      - docker-proxy
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 1m
+      timeout: 15s
+      start_period: 2m
+
+volumes:
+  # Configurazione, credenziali dell'API e regole scaricate.
+  config:
+    name: homelab-crowdsec-config
+  # Decisioni (blocchi) e storico degli avvisi.
+  data:
+    name: homelab-crowdsec-data
+
+networks:
+  security:
