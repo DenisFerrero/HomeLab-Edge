@@ -1,0 +1,7 @@
+# Eccezioni al filtro AppSec di CrowdSec (docs/crowdsec.md#falsi-positivi): regole spente perché bloccano richieste
+# normali di un servizio. Il nome della regola è nella colonna "reason" di cscli alerts list (tipo "waf"). Dopo una
+# modifica: docker compose restart crowdsec. Senza on_load non cambia niente.
+name: homelab/eccezioni
+# on_load:
+#   - apply:
+#       - RemoveInBandRuleByName("crowdsecurity/vpatch-<nome>")

@@ -8,7 +8,8 @@ car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Dock
 
 - Linux con Docker e il plugin compose (v2.24 o successivo, per `include`), Python 3.11 o successivo.
 - DNS: `AUTH_HOST` (es. `auth.example.com`), `USERS_HOST` (`utenti.example.com`), `MONITORING_HOST`
-  (`stato.example.com`) e gli indirizzi dei servizi puntano al server.
+  (`stato.example.com`) e gli indirizzi dei servizi puntano al server, solo con record A (IPv4, vedi
+  [Preparazione del server](server.md#ipv6)).
 - Porta **443** raggiungibile da Internet (il certificato arriva con la sfida TLS-ALPN). La 80 serve solo a
   rimandare su HTTPS e sul router può restare chiusa.
 - Un server di posta (SMTP): Authelia manda il codice per registrare una passkey o un codice a tempo e quello per
@@ -36,10 +37,12 @@ setup`).
 `kit/setup.sh`:
 
 1. genera i segreti (una volta sola) e la configurazione di Authelia in `kit/data/prod/` da `services.toml` e dal
-   `.env`;
+   `.env`, e scarica il plugin di Traefik per il [filtro AppSec](crowdsec.md#filtro-sulle-richieste-appsec) di
+   CrowdSec (serve Internet; il download si rifà solo quando cambia la versione);
 2. avvia lldap e crea i gruppi dei servizi;
 3. crea il primo amministratore in tutti i gruppi e in `lldap_admin` e chiede la sua password (invio per
-   impostarla dopo con "Password dimenticata?");
+   impostarla dopo con "Password dimenticata?", consigliato: solo così Authelia ne controlla la forza, vedi
+   [Gruppi e ruoli](gruppi-e-ruoli.md#password));
 4. avvia Traefik, Authelia, lldap e il backup;
 5. stampa dove sono i segreti dei client OpenID Connect da dare ai servizi.
 
@@ -55,8 +58,8 @@ amministratori presi dai gruppi di lldap ([Monitoraggio](monitoraggio.md)).
 Dopo l'avvio:
 
 - `https://AUTH_HOST`: pagina di accesso;
-- `https://USERS_HOST`: utenti e gruppi (solo `lldap_admin`, con passkey; poi l'accesso di lldap con il proprio
-  utente o con `admin`, password in `kit/data/prod/secrets/lldap_admin_password`);
+- `https://USERS_HOST`: utenti e gruppi, solo da casa o dalla VPN (solo `lldap_admin`, con il secondo fattore;
+  poi l'accesso di lldap con il proprio utente o con `admin`, password in `kit/data/prod/secrets/lldap_admin_password`);
 - `docker compose logs -f traefik authelia`: certificati ed errori.
 
 Il primo accesso di ogni utente: password, poi registrazione della passkey con il codice ricevuto per email
@@ -70,6 +73,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
 | `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
 | `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |
+| `ADMIN_NETWORKS` | reti da cui si aprono le pagine di amministrazione (utenti e gruppi, stato dei servizi): predefinite quelle private di casa, VPN e Docker ([Preparazione del server](server.md#pagine-di-amministrazione)) |
 | `<SERVIZIO>_HOST` | indirizzi dei servizi usati nelle dichiarazioni (`TRAVEL_PLANNER_HOST`, `IMMICH_HOST`, `CAR_TRACKING_HOST`) |
 | `ACME_EMAIL` | email per Let's Encrypt (facoltativa) |
 | `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |
@@ -86,7 +90,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
 | `MONITORING_CERT_MIN_DAYS` | giorni prima della scadenza di un certificato per l'avviso, 14 ([Monitoraggio](monitoraggio.md#certificati)) |
 | `MONITORING_SMART` | `true` per gli avvisi sulla salute dei dischi ([Preparazione del server](server.md#salute-dei-dischi-smart)) |
-| `OFFSITE_*` | copia dei backup fuori dal server ([Copia dei backup fuori dal server](backup-offsite.md)) |
+| `OFFSITE_*` | copia dei backup fuori dal server, `OFFSITE_PRUNE=false` con una destinazione in sola aggiunta ([Copia dei backup fuori dal server](backup-offsite.md#copia-non-cancellabile-dal-server)) |
 | `EDGE_ACCESS_LOG`, `CROWDSEC_BOUNCER_KEY`, `CROWDSEC_API_PORT` | registro degli accessi di Traefik e chiave del firewall bouncer ([CrowdSec](crowdsec.md)) |
 
 Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
@@ -109,5 +113,6 @@ docker compose pull && docker compose up -d
 
 Per una nuova versione del database vedi [Database condiviso](database.md#aggiornare-limmagine).
 
-Le versioni delle immagini sono fisse in `kit/compose.edge.yml` (e quella di Authelia in `kit/edge.py`, usata per
-generare chiavi e hash): si cambiano insieme.
+Le versioni delle immagini sono fisse nei compose (`kit/compose.edge.yml` e gli altri); `kit/edge.py` usa per chiavi
+e hash la stessa versione di Authelia, letta da `kit/compose.edge.yml`. Quando ne esce una nuova arriva una pull
+request di Dependabot ([Aggiornamenti](aggiornamenti.md#versioni-nuove)).

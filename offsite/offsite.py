@@ -90,6 +90,11 @@ def write_private(path: Path, text: str) -> None:
 
 def print_plan(env: dict, root: Path, folders: list[tuple[str, Path]]) -> None:
     print(f"Destinazione: {env.get('OFFSITE_REPOSITORY') or '(nessuna: OFFSITE_REPOSITORY vuoto)'}")
+    if (env.get("OFFSITE_PRUNE") or "true").lower() == "true":
+        print("Copie vecchie cancellate dal server: la destinazione deve conservare da sé quelle cancellate (snapshot "
+              "della Storage Box, versioni di B2), vedi docs/backup-offsite.md#copia-non-cancellabile-dal-server.")
+    else:
+        print("Il server non cancella copie (OFFSITE_PRUNE=false): la pulizia la fa la destinazione.")
     print(f"Cartelle copiate (dentro {root}):")
     for origin, folder in folders:
         print(f"  [{origin}] {folder}" + ("" if folder.exists() else "   (non esiste ancora)"))

@@ -19,6 +19,24 @@ uno per progetto. Parte sempre con homelab-edge (nessun profilo).
   avvisa il monitoraggio come sempre. Serve il monitoraggio attivo ([Monitoraggio](monitoraggio.md)).
 - Immagini private su GHCR: `docker login ghcr.io` sul server e il montaggio di `config.json` indicato nel file.
 
+## Versioni nuove
+
+Traefik, Authelia, lldap, database, Gatus, CrowdSec, restic, Watchtower e le immagini di Python hanno versioni fisse
+nei compose: nessuno le aggiorna da solo, per non cambiare l'accesso o il database di notte. Per non restare indietro
+con le correzioni di sicurezza, ogni lunedì **Dependabot** (`.github/dependabot.yml`) le confronta con le ultime
+pubblicate e apre una pull request su GitHub, che arriva per email a chi segue il repository:
+
+- **Immagini** (`ingresso-e-servizi`): tutte insieme tranne il database. Leggere le note di rilascio (link nella
+  pull request), unire, poi sul server la procedura di [Installazione](installazione.md#aggiornare). La CI controlla
+  prima che la configurazione di Authelia generata sia ancora valida con la versione nuova.
+- **Database** (`timescale/timescaledb-ha`): una pull request a parte; si unisce seguendo
+  [Database condiviso](database.md#aggiornare-limmagine), insieme alla stessa versione nei progetti (car-tracking).
+- **CI**: le azioni dei workflow.
+
+Per ricevere le email: su GitHub **Watch** sul repository (almeno "Participating", o "All activity") e le notifiche
+email attive nelle impostazioni del proprio account. Le correzioni di sicurezza urgenti di Authelia e Traefik
+conviene installarle subito, senza aspettare il fine settimana.
+
 ## Nei progetti
 
 I progetti (car-tracking, Travel Planner) non hanno un loro Watchtower: li aggiorna solo questo, altrimenti due

@@ -11,6 +11,17 @@ services:
     image: restic/restic:0.19.1
     profiles: [offsite]
     restart: unless-stopped
+    # Legge i backup dei servizi, di utenti diversi: solo la capacità di leggere qualsiasi file, non di
+    # scriverlo.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+    read_only: true
+    tmpfs:
+      - /tmp
     entrypoint: ["sh", "/app/offsite.sh"]
     # Nome con cui restic registra le copie (snapshot), sempre lo stesso.
     hostname: homelab
@@ -22,6 +33,7 @@ services:
       OFFSITE_KEEP_DAILY: ${OFFSITE_KEEP_DAILY:-7}
       OFFSITE_KEEP_WEEKLY: ${OFFSITE_KEEP_WEEKLY:-4}
       OFFSITE_KEEP_MONTHLY: ${OFFSITE_KEEP_MONTHLY:-12}
+      OFFSITE_PRUNE: ${OFFSITE_PRUNE:-true}
       OFFSITE_CHECK_SUBSET: ${OFFSITE_CHECK_SUBSET:-2%}
       # Credenziali per le destinazioni S3 (anche Backblaze B2 con l'API S3) e B2.
       AWS_ACCESS_KEY_ID: ${OFFSITE_AWS_ACCESS_KEY_ID:-}

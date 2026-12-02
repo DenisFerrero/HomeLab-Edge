@@ -23,6 +23,22 @@ Il campo `backup` di una dichiarazione ([Aggiungere un servizio](aggiungere-un-s
 relativi al file della dichiarazione o assoluti, tutti dentro `OFFSITE_ROOT` (predefinito la cartella che contiene
 homelab-edge e i repository, es. `/srv`), l'unica cartella montata, in sola lettura, nel container.
 
+## Copia non cancellabile dal server
+
+Il server ha la password e le credenziali della destinazione: chi lo prende (un ransomware, un servizio bucato fino a
+root) può usarle per cancellare anche le copie, proprio quando servirebbero. Per questo la destinazione va preparata
+in modo che **le credenziali del server non bastino a perdere le copie**; come, dipende dalla destinazione (sotto,
+nelle sezioni di ognuna):
+
+| Destinazione | Protezione | Pulizia delle copie vecchie |
+|---|---|---|
+| Hetzner Storage Box | snapshot automatici nel pannello di Hetzner: il server (sottoaccount SFTP) non li vede né li cancella | dal server (`OFFSITE_PRUNE=true`) |
+| Backblaze B2 | chiave **senza** il permesso di cancellare (`deleteFiles`) e bucket che tiene le versioni vecchie per 30 giorni: il server può solo nasconderle | dal server: i file "cancellati" restano 30 giorni |
+| Un altro computer | rest-server in **sola aggiunta** (`--append-only`): il server aggiunge, non cancella | sull'altro computer (`OFFSITE_PRUNE=false` sul server) |
+
+Così, anche con il server perso del tutto, restano almeno le copie degli ultimi 30 giorni (Storage Box e B2) o tutte
+(rest-server). Ogni notte `offsite` le verifica come prima.
+
 ## Scegliere la destinazione
 
 | Destinazione | Spazio | Note |
@@ -65,6 +81,12 @@ SFTP sulla porta 22, la predefinita:
 OFFSITE_REPOSITORY=sftp:u123456@u123456.your-storagebox.de:/homelab
 ```
 
+Protezione: nel pannello della Storage Box (Hetzner Console → Storage Box → **Snapshots**) attivare gli snapshot
+automatici, uno al giorno, conservandone almeno 30. Gli snapshot li fa e li cancella solo Hetzner, dal pannello:
+con la chiave del server non si toccano. Usare per il server un **sottoaccount** limitato alla cartella `homelab`,
+non l'account principale (che può entrare nel pannello solo con la sua password). Ripristino da uno snapshot: dal
+pannello di Hetzner (ripristino dello snapshot), poi come al solito da `OFFSITE_REPOSITORY`.
+
 ### Backblaze B2
 
 Creare un bucket privato e una chiave applicativa limitata a quel bucket:
@@ -75,11 +97,42 @@ OFFSITE_AWS_ACCESS_KEY_ID=<keyID>
 OFFSITE_AWS_SECRET_ACCESS_KEY=<applicationKey>
 ```
 
+Protezione:
+
+- Regole del ciclo di vita del bucket (**Lifecycle Settings**): *Keep prior versions for this number of days*, 30.
+  Un file cancellato o sovrascritto resta come versione nascosta per 30 giorni.
+- La chiave applicativa del server con i soli permessi `listBuckets`, `listFiles`, `readFiles`, `writeFiles`
+  (**senza** `deleteFiles`), creata con la CLI di B2 perché la pagina web non permette di sceglierli uno per uno:
+
+    ```bash
+    b2 key create --bucket <bucket> homelab-server listBuckets,listFiles,readFiles,writeFiles
+    ```
+
+  Con questa chiave restic fa tutto (anche togliere i suoi file di blocco e le copie vecchie, che diventano versioni
+  nascoste), ma nessuna versione si cancella davvero prima dei 30 giorni.
+
 ### Un altro computer
 
-Con SSH: chiave e `known_hosts` come per la Storage Box, `OFFSITE_REPOSITORY=sftp:utente@host:/percorso`. Con
-[rest-server](https://github.com/restic/rest-server) sull'altro computer:
-`OFFSITE_REPOSITORY=rest:https://utente:password@host:8000/homelab`.
+Con [rest-server](https://github.com/restic/rest-server) sull'altro computer, in **sola aggiunta**: il server può
+aggiungere copie (e togliere i file di blocco di restic) ma non cancellare né sovrascrivere dati.
+
+```bash
+# sull'altro computer
+docker run -d --name rest-server --restart unless-stopped -p 8000:8000 -v /dati/restic:/data \
+  -e OPTIONS="--append-only --private-repos" restic/rest-server:0.14.0
+docker exec -it rest-server create_user homelab      # password per il server
+```
+
+Sul server `OFFSITE_REPOSITORY=rest:https://homelab:<password>@host:8000/homelab/` (HTTPS con un certificato, o
+`rest:http://...` solo nella rete di casa o in una VPN) e `OFFSITE_PRUNE=false`. Le copie vecchie le toglie l'altro
+computer, una volta alla settimana, con restic sul repository locale (serve la password del repository):
+
+```bash
+restic -r /dati/restic/homelab forget --host homelab --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune
+```
+
+Una cartella SFTP semplice (`OFFSITE_REPOSITORY=sftp:utente@host:/percorso`) funziona, ma è cancellabile dal server:
+in quel caso servono snapshot del disco sull'altro computer (es. ZFS o Btrfs) che il server non può toccare.
 
 ## Immich
 

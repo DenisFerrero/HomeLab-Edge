@@ -73,6 +73,9 @@ A ogni push e pull request il workflow `check.yml` lancia:
 | `tests/config-check.sh` | configurazione di sviluppo e di produzione validata dall'immagine di Authelia, compose con tutti i profili, `database.py sql`, `monitor.py show`, `offsite.py show` |
 | shellcheck | gli script `.sh` |
 
+Ogni lunedì Dependabot apre le pull request delle versioni nuove di immagini e azioni
+([Aggiornamenti](aggiornamenti.md#versioni-nuove)): la CI le prova come le altre.
+
 Le dichiarazioni dei progetti (`../Travel-planner/...`) nella CI non ci sono: test e `config-check.sh` usano quelle
 di `tests/fixtures` (Immich e monitoraggio veri, più un servizio di esempio). In locale i test si lanciano dalla
 cartella del repository; `config-check.sh` scrive `.env` e `kit/data`, quindi va lanciato su una copia (si rifiuta

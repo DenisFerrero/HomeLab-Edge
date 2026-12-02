@@ -9,27 +9,41 @@ services:
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.2
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       TZ: ${TZ:-Europe/Rome}
       # Regole e lettori dei log: sistema (con l'elenco degli indirizzi privati da non bloccare), Traefik con gli
-      # attacchi HTTP generici e le vulnerabilità note, Authelia.
-      COLLECTIONS: crowdsecurity/linux crowdsecurity/traefik crowdsecurity/http-cve LePresidente/authelia
+      # attacchi HTTP generici e le vulnerabilità note, Authelia; filtro AppSec (WAF) per il plugin di Traefik:
+      # vulnerabilità note dei programmi web e attacchi generici, con il blocco dell'indirizzo dopo più tentativi.
+      COLLECTIONS: >-
+        crowdsecurity/linux crowdsecurity/traefik crowdsecurity/http-cve LePresidente/authelia
+        crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules
       # Chiave del firewall bouncer del server (registrato con il nome "firewall"): la stessa nel suo file di
       # configurazione.
       BOUNCER_KEY_firewall: ${CROWDSEC_BOUNCER_KEY:-}
     volumes:
       # Quali log leggere: container di Traefik e Authelia, dal proxy dell'API di Docker.
       - ./acquis.d/homelab-edge.yaml:/etc/crowdsec/acquis.d/homelab-edge.yaml:ro
+      # Filtro AppSec sulla porta 7422, per Traefik.
+      - ./acquis.d/appsec.yaml:/etc/crowdsec/acquis.d/appsec.yaml:ro
+      - ./appsec-configs/eccezioni.yaml:/etc/crowdsec/appsec-configs/homelab-eccezioni.yaml:ro
+      # Chiave del plugin di Traefik (bouncer "traefik"), generata da kit/edge.py config: la registra l'avvio di
+      # CrowdSec, come BOUNCER_KEY_firewall.
+      - ../kit/data/prod/secrets/crowdsec_appsec_key:/run/secrets/bouncer_key_traefik:ro
       - config:/etc/crowdsec
       - data:/var/lib/crowdsec/data
     ports:
       # API locale solo per il firewall bouncer sul server, mai dalla rete.
       - "127.0.0.1:${CROWDSEC_API_PORT:-8180}:8080"
     # docker-api: log dei container (in sola lettura); security: Internet per aggiornare le regole e la lista
-    # comunitaria.
+    # comunitaria; appsec: solo Traefik, per il filtro.
     networks:
       - docker-api
       - security
+      - appsec
     depends_on:
       - docker-proxy
     healthcheck:
@@ -48,3 +62,6 @@ volumes:
 
 networks:
   security:
+  # Traefik e CrowdSec, senza Internet né altri servizi.
+  appsec:
+    internal: true

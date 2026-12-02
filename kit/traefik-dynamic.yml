@@ -19,19 +19,43 @@ tls:
 
 http:
   middlewares:
-    # Intestazioni di sicurezza comuni (HSTS anche per i sottodomini).
+    # Intestazioni di sicurezza comuni: HSTS anche per i sottodomini; pagine aperte dentro altri siti (iframe) solo
+    # dallo stesso indirizzo, contro il clickjacking; funzioni del browser che nessun servizio usa spente (fotocamera,
+    # microfono e posizione restano: Travel Planner e car-tracking le chiedono); niente versione del server.
     security-headers:
       headers:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         contentTypeNosniff: true
         referrerPolicy: strict-origin-when-cross-origin
+        customFrameOptionsValue: SAMEORIGIN
+        permissionsPolicy: "accelerometer=(), gyroscope=(), magnetometer=(), payment=(), usb=(), serial=(), bluetooth=(), midi=(), browsing-topics=()"
         customResponseHeaders:
           Server: ""
+          X-Powered-By: ""
+          X-Permitted-Cross-Domain-Policies: none
     # Compressione per i servizi che non comprimono da sé.
     compress:
       compress:
         minResponseBodyBytes: 1024
+    # Filtro AppSec di CrowdSec su tutto l'HTTPS (entrypoint websecure): ogni richiesta (intestazioni e i primi 10 MB
+    # del corpo; il resto passa senza essere letto) va a CrowdSec, che la blocca con 403 se sfrutta una vulnerabilità
+    # nota (crowdsecurity/appsec-virtual-patching) o è un attacco evidente (appsec-generic-rules). Gli indirizzi
+    # bloccati del tutto li scarta già il firewall bouncer: qui solo il filtro (crowdsecMode appsec). Se CrowdSec
+    # non risponde le richieste passano (il monitoraggio avvisa: container non sano), per non chiudere fuori tutti.
+    crowdsec:
+      plugin:
+        bouncer:
+          enabled: true
+          crowdsecMode: appsec
+          crowdsecAppsecEnabled: true
+          crowdsecAppsecHost: crowdsec:7422
+          crowdsecAppsecKeyFile: /secrets/crowdsec_appsec_key
+          crowdsecAppsecFailureBlock: false
+          crowdsecAppsecUnreachableBlock: false
+          crowdsecAppsecUnreadableBodyBlock: false
+          crowdsecAppsecTimeoutMilliseconds: 2000
+          logLevel: WARN
     # Primo argine contro le raffiche, per indirizzo del client; i servizi hanno i loro limiti.
     ratelimit:
       rateLimit:

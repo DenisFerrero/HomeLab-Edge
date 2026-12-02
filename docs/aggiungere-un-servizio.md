@@ -116,7 +116,10 @@ Note:
 - `tls.certresolver=letsencrypt` è già il predefinito dell'entrypoint `websecure`; scriverlo non cambia niente e
   rende l'etichetta valida anche altrove.
 - Middleware disponibili per tutti: `security-headers@file`, `compress@file`, `ratelimit@file` (in
-  `kit/traefik-dynamic.yml`), `authelia@docker`. Quelli propri di un servizio si dichiarano nelle sue etichette
+  `kit/traefik-dynamic.yml`), `authelia@docker`, `admin-networks@docker` (solo dalla rete di casa e dalla VPN, per le
+  pagine di amministrazione). `security-headers` mette HSTS, `X-Frame-Options: SAMEORIGIN` (pagine dentro altri siti
+  solo dallo stesso indirizzo) e una `Permissions-Policy` che spegne sensori, pagamenti, USB, seriale, Bluetooth e
+  MIDI: un servizio che li usa, o che deve essere mostrato dentro un altro sito, ne dichiara una sua. Quelli propri di un servizio si dichiarano nelle sue etichette
   (`traefik.http.middlewares.<nome>...`) e si usano con `@docker` (es. `ct-inflight@docker` e
   `ct-tracker-ratelimit@docker` di car-tracking).
 - I nomi dei router (`car-tracking`) devono essere unici su tutto il server.

@@ -44,11 +44,24 @@ Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "06:30";
 ```
 
-I container ripartono da soli (`restart: unless-stopped`). Verifica: `sudo unattended-upgrade --dry-run --debug`
-(nessun errore), e dopo qualche giorno `/var/log/unattended-upgrades/unattended-upgrades.log`.
+I container ripartono da soli (`restart: unless-stopped`).
 
-Docker viene dal suo repository, non da quelli di sicurezza della distribuzione: unattended-upgrades non lo aggiorna.
-Ogni tanto, a mano: `sudo apt update && sudo apt upgrade` (i container ripartono da soli).
+Docker viene dal suo repository, non da quelli di sicurezza della distribuzione: senza altro unattended-upgrades non
+lo aggiornerebbe, e le correzioni di sicurezza del motore dei container resterebbero da installare a mano. Nello
+stesso `/etc/apt/apt.conf.d/52homelab`:
+
+```text
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Docker,label=Docker CE";
+};
+```
+
+L'origine giusta la mostra `apt-cache policy docker-ce` (riga `release o=Docker,...,l=Docker CE`): se è diversa,
+usare quella. Con `live-restore` (sotto, [Rotazione dei log](#rotazione-dei-log)) un aggiornamento di Docker non
+ferma i container.
+
+Verifica: `sudo unattended-upgrade --dry-run --debug` (nessun errore, e tra le origini consentite anche
+`o=Docker,l=Docker CE`), e dopo qualche giorno `/var/log/unattended-upgrades/unattended-upgrades.log`.
 
 ## Accesso SSH
 
@@ -106,7 +119,7 @@ di homelab-edge e dei servizi solo Traefik pubblica porte su tutte le interfacce
 docker ps --format '{{.Names}}\t{{.Ports}}'
 ```
 
-Va bene solo `0.0.0.0:80`, `0.0.0.0:443` (e `[::]:` per le stesse) su Traefik e `127.0.0.1:...`; qualsiasi altro
+Va bene solo `0.0.0.0:80` e `0.0.0.0:443` su Traefik (solo IPv4, [sotto](#ipv6)) e `127.0.0.1:...`; qualsiasi altro
 `0.0.0.0:<porta>` è un servizio raggiungibile da tutta la rete (e da Internet, se il router lo inoltra) senza passare
 da Traefik e da Authelia: togliere la porta dal suo compose o legarla a `127.0.0.1:`.
 
@@ -117,11 +130,39 @@ da Traefik e da Authelia: togliere la porta dal suo compose o legarla a `127.0.0
 - Nessun inoltro per la 22 né per altre porte: SSH e tutto il resto passano dalla VPN.
 - Indirizzo del server fisso (prenotazione DHCP sul router), così l'inoltro non si perde.
 - DNS: i sottodomini dei servizi (`AUTH_HOST`, `USERS_HOST`, `MONITORING_HOST`, quelli dei servizi) puntano
-  all'indirizzo pubblico di casa; con un indirizzo pubblico che cambia serve un DNS dinamico.
+  all'indirizzo pubblico di casa, solo con record A ([IPv6](#ipv6)); con un indirizzo pubblico che cambia serve un DNS
+  dinamico. `USERS_HOST` e
+  `MONITORING_HOST` rispondono solo da casa e dalla VPN ([sotto](#pagine-di-amministrazione)).
 - Dall'esterno (rete del telefono, non il Wi-Fi di casa) la 22 deve risultare chiusa, la 443 aperta: per esempio
   con `nmap -Pn -p 22,80,443 <indirizzo pubblico>` da un altro computer fuori casa.
 
 Con la VPN di casa attiva, il server si raggiunge come dalla rete di casa: SSH e anche i servizi.
+
+### Pagine di amministrazione
+
+La pagina di utenti e gruppi (`USERS_HOST`) e quella di stato dei servizi (`MONITORING_HOST`) si aprono solo dalla
+rete di casa e dalla VPN (`ADMIN_NETWORKS`, predefinite le reti private): da Internet Traefik risponde 403 prima
+ancora della pagina di accesso. Traefik guarda l'indirizzo da cui arriva la connessione, che è quello vero perché il
+router inoltra la 443 direttamente.
+
+- Da casa con l'indirizzo pubblico (es. `utenti.example.com` dal Wi-Fi): il router di solito presenta il suo
+  indirizzo di casa (privato, va bene). Se risponde 403, il router presenta l'indirizzo pubblico: usare la VPN,
+  oppure un DNS locale che dia l'indirizzo del server.
+- Prova: dalla rete del telefono (Wi-Fi spento, VPN spenta) `https://USERS_HOST` deve rispondere 403; dalla VPN la
+  pagina di accesso.
+
+### IPv6
+
+Traefik è pubblicato solo su IPv4. Su IPv6 Docker farebbe passare le connessioni da un suo proxy e Traefik vedrebbe
+come mittente un indirizzo interno di Docker: CrowdSec non saprebbe chi bloccare (e gli indirizzi privati non li
+blocca mai) e le pagine di amministrazione si aprirebbero da Internet, perché l'attaccante sembrerebbe in casa.
+Quindi:
+
+- nel DNS nessun record AAAA per i nomi dei servizi: con un AAAA i dispositivi con IPv6 proverebbero prima quello, e
+  non risponderebbe;
+- sul router nessuna regola che apra la 443 del server su IPv6.
+
+Controllo: `dig AAAA auth.example.com +short` (con il proprio `AUTH_HOST`) non stampa niente.
 
 ## Docker
 
@@ -157,12 +198,19 @@ Con `json-file`, in `/etc/docker/daemon.json` (se il file c'è già, aggiungere 
   "log-opts": {
     "max-size": "20m",
     "max-file": "5"
-  }
+  },
+  "live-restore": true,
+  "no-new-privileges": true
 }
 ```
 
 Il driver `local` comprime i file vecchi; `docker logs` e `docker compose logs` funzionano come prima (anche per
-CrowdSec, che legge i log di Traefik e Authelia da Docker). Poi:
+CrowdSec, che legge i log di Traefik e Authelia da Docker). `live-restore` lascia girare i container mentre Docker
+si riavvia (aggiornamento automatico, sopra); `no-new-privileges` vale per tutti i container, anche quelli dei
+servizi: un programma nel container non può guadagnare privilegi con i file setuid. Le immagini di homelab-edge e dei
+servizi di oggi partono così; un'immagine che usa `sudo` o un altro programma setuid dentro il container no, e nei log
+scrive "operation not permitted": per quel solo servizio, nel suo compose, `security_opt: ["no-new-privileges:false"]`.
+Poi:
 
 ```bash
 sudo systemctl restart docker      # i container con restart: unless-stopped ripartono da soli
@@ -176,6 +224,32 @@ cd /srv/<progetto> && docker compose up -d --force-recreate   # car-tracking, Tr
 
 Lo spazio libero sui dischi lo controlla il [monitoraggio](monitoraggio.md#container-e-dischi), che avvisa sotto
 `MONITORING_DISK_MIN_FREE` (10%).
+
+### Container irrobustiti
+
+I container di homelab-edge partono con il minimo che serve (`security_opt`, `cap_drop`, `read_only` nei compose):
+
+- **nessun privilegio guadagnabile** (`no-new-privileges`), anche senza `daemon.json`;
+- **nessuna capacità di root** (`cap_drop: ALL`), salvo quelle scritte e spiegate nel compose: Traefik apre le porte
+  80 e 443; Authelia e lldap all'avvio danno la propria cartella al proprio utente e passano a quello; il backup del
+  kit e `monitoring-sync` superano i permessi dei file per leggere e scrivere dati di altri utenti; `offsite` legge
+  qualsiasi file, senza poterlo scrivere;
+- **file system in sola lettura** (`read_only`) dove il programma scrive solo nei propri volumi: Traefik,
+  `docker-proxy`, Authelia, backup del kit, Watchtower, Gatus, `monitoring-sync`, `offsite`; i file temporanei stanno
+  in memoria (`tmpfs`). lldap, PostgreSQL e CrowdSec scrivono anche dentro l'immagine e restano senza.
+
+Chi riuscisse a eseguire comandi in uno di questi container non potrebbe cambiare i programmi, installarne altri o
+usare i poteri di root sul resto del sistema. Watchtower e `docker-proxy` montano comunque il socket di Docker
+(Watchtower anche in scrittura): restano i container più delicati. Il controllo di salute di Authelia è nel compose,
+perché quello dell'immagine scrive in `/app`.
+
+```bash
+docker inspect --format '{{.Name}} ro={{.HostConfig.ReadonlyRootfs}} drop={{.HostConfig.CapDrop}} add={{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' $(docker ps -q)
+```
+
+Un servizio che si ferma con "read-only file system" o "operation not permitted" dopo un aggiornamento della sua
+immagine (che ha cominciato a scrivere altrove o a cambiare utente) va guardato nei log: si aggiunge la cartella a
+`tmpfs` o la capacità a `cap_add`, con il motivo nel commento.
 
 ## Salute dei dischi (SMART)
 
@@ -223,7 +297,10 @@ non passa i comandi SMART.
 sudo ufw status                                   # 22 solo dalle reti di casa e VPN, 80 e 443
 sudo sshd -T | grep -E 'passwordauth|permitroot'  # no, no
 docker info --format '{{.LoggingDriver}}'         # local (o json-file con max-size)
-docker ps --format '{{.Names}}\t{{.Ports}}'       # porte pubbliche solo su Traefik
+docker info --format '{{.LiveRestoreEnabled}}'    # true
+apt-cache policy docker-ce | grep Docker          # origine negli aggiornamenti automatici
+docker ps --format '{{.Names}}\t{{.Ports}}'       # porte pubbliche solo su Traefik, solo 0.0.0.0
+dig AAAA <AUTH_HOST> +short                       # niente: solo IPv4
 systemctl list-timers homelab-smart.timer         # prossimo controllo dei dischi
 docker compose exec crowdsec cscli bouncers list  # firewall con "Last API pull" recente
 docker compose ps                                 # tutto "healthy" o "running"

@@ -22,12 +22,15 @@ indirizzi sono fissi (https://127.0.0.1:9091, lldap su localhost:17170).
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 import urllib.error
@@ -36,8 +39,30 @@ from pathlib import Path
 
 # Versione di homelab-edge, scritta nella configurazione generata.
 KIT_VERSION = "2.0.0"
-AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
+
+
+def compose_image(name: str, compose: Path = KIT_DIR / "compose.edge.yml") -> str:
+    """Immagine (con la versione) di un servizio del compose del kit: un solo posto per la versione, che Dependabot
+    aggiorna (.github/dependabot.yml)."""
+    for line in compose.read_text(encoding="utf-8").splitlines():
+        value = line.strip().removeprefix("image:").strip()
+        if line.strip().startswith("image:") and value.split(":")[0] == name:
+            return value
+    raise SystemExit(f"Immagine {name} non trovata in {compose}")
+
+
+# Immagine di Authelia per generare chiavi, certificati e hash: la stessa del servizio in compose.edge.yml.
+AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE") or compose_image("authelia/authelia")
+
+# Plugin di Traefik che manda ogni richiesta al filtro AppSec di CrowdSec (docs/crowdsec.md). Traefik lo carica in
+# locale (data/prod/plugins-local), scaricato qui una volta e controllato con l'impronta: all'avvio Traefik non
+# dipende da Internet né dal catalogo dei plugin. Nuova versione: cambiare versione e impronta
+# (curl -sL <TRAEFIK_PLUGIN_URL> | sha256sum), poi kit/setup.sh.
+TRAEFIK_PLUGIN = "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
+TRAEFIK_PLUGIN_VERSION = "v1.8.1"
+TRAEFIK_PLUGIN_SHA256 = "4d9a5cc702ef9aadeb00954ed2c8db7d09cadf26ddec9766ebb1238b47429757"
+TRAEFIK_PLUGIN_URL = f"https://{TRAEFIK_PLUGIN}/archive/refs/tags/{TRAEFIK_PLUGIN_VERSION}.tar.gz"
 
 # Valori fissi dell'ambiente di sviluppo.
 DEV = {
@@ -241,6 +266,64 @@ def secret_file(folder: Path, name: str, length: int = 48) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
+def hex_secret(folder: Path, name: str) -> str:
+    """Segreto esadecimale (chiavi delle API di CrowdSec: nessun carattere da trattare a parte)."""
+    path = folder / name
+    if path.is_dir() and not any(path.iterdir()):
+        # Cartella vuota creata da Docker per il montaggio, con un avvio prima della preparazione.
+        path.rmdir()
+    if not path.exists():
+        path.write_text(secrets.token_hex(32), encoding="utf-8")
+        path.chmod(0o600)
+    return path.read_text(encoding="utf-8").strip()
+
+
+def extract_plugin(archive: bytes, target: Path, sha256: str) -> None:
+    """Sorgente del plugin in target, solo se l'archivio ha l'impronta attesa. Si scartano la cartella principale
+    dell'archivio di GitHub e qualsiasi voce che non sia un file o una cartella dentro target."""
+    digest = hashlib.sha256(archive).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f"Plugin di Traefik con impronta inattesa ({digest}, attesa {sha256}): non installato.")
+    tmp = target.with_name(target.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            parts = Path(member.name).parts[1:]
+            if not parts or ".." in parts or not (member.isfile() or member.isdir()):
+                continue
+            path = tmp.joinpath(*parts)
+            if member.isdir():
+                path.mkdir(parents=True, exist_ok=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(tar.extractfile(member).read())
+            path.chmod(0o644)
+    if not (tmp / ".traefik.yml").exists():
+        raise SystemExit("Archivio del plugin di Traefik senza .traefik.yml: non installato.")
+    shutil.rmtree(target, ignore_errors=True)
+    tmp.replace(target)
+
+
+def traefik_plugin(data: Path, fetch=None) -> None:
+    """Plugin di Traefik in data/plugins-local/src/<modulo>, scaricato solo se manca o cambia la versione."""
+    target = data / "plugins-local" / "src" / TRAEFIK_PLUGIN
+    marker = target / ".homelab-sha256"
+    if marker.exists() and marker.read_text(encoding="utf-8").strip() == TRAEFIK_PLUGIN_SHA256:
+        return
+    if fetch is None:
+        def fetch(url: str) -> bytes:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+    try:
+        archive = fetch(TRAEFIK_PLUGIN_URL)
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"Plugin di Traefik non scaricato da {TRAEFIK_PLUGIN_URL}: {e}")
+    extract_plugin(archive, target, TRAEFIK_PLUGIN_SHA256)
+    marker.write_text(TRAEFIK_PLUGIN_SHA256, encoding="utf-8")
+    print(f"Plugin di Traefik {TRAEFIK_PLUGIN_VERSION} installato in {show(target)}")
+
+
 def client_hash(folder: Path, name: str, plain: str) -> str:
     """Hash pbkdf2 del segreto del client, ricalcolato solo se il segreto cambia."""
     path = folder / f"{name}.hash"
@@ -315,6 +398,10 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
                    "--file.private-key", "tls.key", "--file.certificate", "tls.crt", keys=sec)
             marker.write_text(sans, encoding="utf-8")
         config["server"]["tls"] = {"key": "/secrets/tls.key", "certificate": "/secrets/tls.crt"}
+    else:
+        # Il controllo di salute dell'immagine vuole scrivere /app/.healthcheck.env: in produzione il file system del
+        # container è in sola lettura e il controllo sta nel compose.
+        config["server"]["disable_healthcheck"] = True
 
     # Secondo fattore: passkey (WebAuthn) o, in alternativa, codice a tempo (TOTP, app di codici; TOTP_ENABLED=false
     # per lasciare solo le passkey). Con "Accedi con una passkey" la passkey fa da primo fattore e la password da
@@ -380,6 +467,9 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
         "cookies": cookies,
     }
     config["regulation"] = {"max_retries": 5, "find_time": "10 minutes", "ban_time": "15 minutes"}
+    # Password nuove (reimpostate da Authelia) solo se difficili da indovinare: zxcvbn stima quanti tentativi servono,
+    # 3 su 4 = "molto difficile" (frasi di più parole, non nomi o date); la pagina mostra la forza mentre si scrive.
+    config["password_policy"] = {"zxcvbn": {"enabled": True, "min_score": 3}}
     config["storage"] = {"encryption_key": secret_file(sec, "storage_encryption_key"), "local": {"path": "/config/db.sqlite3"}}
 
     if dev:
@@ -482,6 +572,9 @@ def cmd_config(args) -> None:
     out.write_text("\n".join(header + to_yaml(config)) + "\n", encoding="utf-8")
     out.chmod(0o600)
     if not args.dev:
+        # Filtro AppSec di CrowdSec: chiave condivisa da Traefik (plugin) e CrowdSec (bouncer "traefik"), plugin locale.
+        hex_secret(sec, "crowdsec_appsec_key")
+        traefik_plugin(data)
         # Segreti chiusi agli altri utenti. lldap (che non gira come root) legge i suoi da una cartella a parte, copiati
         # da qui a ogni preparazione: montare singoli file dà problemi con Docker Desktop.
         sec.chmod(0o700)
