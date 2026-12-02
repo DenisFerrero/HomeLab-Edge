@@ -22,6 +22,10 @@ scopes = ["openid", "profile", "email"]
 # Immich manda il segreto nel corpo della richiesta e non usa PKCE.
 token_endpoint_auth_method = "client_secret_post"
 pkce = false
+# Monitoraggio: il container di Immich (immich_server nel suo compose) sulla rete edge.
+health = ["http://immich_server:2283/api/server/ping"]
+# Progetto compose di Immich ("name:" del suo docker-compose.yml): container non sani o in riavvio continuo.
+compose_project = "immich"
 
 [services.immich.claims]
 # Ruolo in Immich: amministratore chi è nel gruppo immich-admin, altrimenti utente normale.

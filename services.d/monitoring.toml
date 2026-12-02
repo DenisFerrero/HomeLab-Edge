@@ -1,0 +1,10 @@
+# Pagina di stato del monitoraggio (Gatus, monitoring/compose.yml): nessun accesso proprio, Traefik chiede ad Authelia.
+#   monitoring         può aprire la pagina di stato
+#   monitoring-admin   riceve gli avvisi di tutti i servizi, compresi Traefik, Authelia, lldap e database
+# Guida: docs/monitoraggio.md.
+[services.monitoring]
+name = "Stato dei servizi"
+type = "forward-auth"
+group = "monitoring"
+admin_group = "monitoring-admin"
+hosts = ["{MONITORING_HOST}"]

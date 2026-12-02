@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""homelab-edge - monitoraggio: Gatus controlla i servizi e scrive agli amministratori quando uno smette di rispondere.
+
+Un file, solo libreria standard di Python (3.11+). I controlli vengono dalle dichiarazioni dei servizi (campo health di
+services.toml e dei file inclusi), i destinatari dai gruppi di lldap: per ogni servizio i membri del suo admin_group
+più quelli del gruppo degli amministratori del monitoraggio (admin_group del servizio "monitoring", predefinito
+monitoring-admin), che ricevono anche gli avvisi di Traefik, Authelia, lldap e database.
+
+  monitor.py setup [--no-start]   controlli, account di sola lettura in lldap, destinatari, avvio di Gatus
+  monitor.py show                 controlli e destinatari, senza scrivere nulla
+  monitor.py sync [--every N]     (nel container monitoring-sync) ogni N secondi: destinatari da lldap, stato dei
+                                  container e spazio sui dischi inviati a Gatus, battito verso MONITORING_HEARTBEAT_URL
+
+Opzioni comuni:
+  --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questa cartella)
+  --compose FILE    compose che include monitoring/compose.yml (predefinito: EDGE_COMPOSE_FILE, altrimenti
+                    ../docker-compose.yml)
+
+Oltre agli indirizzi health, controlli inviati da monitoring-sync (endpoint esterni di Gatus): per ogni gruppo i
+container del suo progetto compose (campo compose_project della dichiarazione, predefinito l'id del servizio) non sani
+o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi.
+
+File in data/ accanto a questo file: config/ (configurazione di Gatus: endpoints.yaml da setup, alerting.yaml da sync),
+sync.json (gruppi lldap e progetto compose di ogni gruppo di controlli), secrets/lldap_password (account
+monitoring-reader, nel gruppo lldap_strict_readonly: legge utenti e gruppi, non cambia nulla) e secrets/push_token
+(per inviare a Gatus i controlli esterni). setup si può rilanciare dopo ogni modifica ai servizi o al .env.
+"""
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+# Nel container monitoring-sync la cartella data è montata in /data.
+DATA = Path(os.environ.get("MONITORING_DATA", HERE / "data"))
+CONFIG = DATA / "config"
+SYNC = DATA / "sync.json"
+PASSWORD = DATA / "secrets" / "lldap_password"
+PUSH_TOKEN = DATA / "secrets" / "push_token"
+READER = "monitoring-reader"
+INFRA_GROUP = "homelab-edge"
+# Controlli inviati da monitoring-sync (endpoint esterni di Gatus).
+CONTAINERS = "Container"
+DISKS = "Spazio su disco"
+# Dischi visti dal container monitoring-sync: percorso, descrizione (stesso disco contato una volta).
+DISK_PATHS = [("/data", "cartella di homelab-edge"), ("/disks/docker", "dati di Docker"), ("/disks/extra", None)]
+# Controlli dell'ingresso e del database condiviso, sempre presenti: nome, indirizzo sulla rete edge o homelab-db.
+INFRA = [
+    ("Traefik", "tcp://traefik:443"),
+    ("Authelia", "http://authelia:9091/api/health"),
+    ("lldap", "http://lldap:17170/health"),
+    ("Database condiviso", "tcp://homelab-db:5432"),
+]
+HEADER = "# Generato da monitoring/monitor.py: non modificare a mano, si riscrive a ogni {}."
+
+
+# --- lldap (anche nel container: niente kit) ---------------------------------------------------------------------
+
+def request(url: str, payload: dict | None = None, token: str | None = None, timeout: int = 15) -> dict:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        body = response.read().decode()
+        return json.loads(body) if body.strip().startswith("{") else {}
+
+
+def graphql(base: str, token: str, query: str, variables: dict | None = None) -> dict:
+    result = request(f"{base}/api/graphql", {"query": query, "variables": variables or {}}, token)
+    if result.get("errors"):
+        raise RuntimeError(result["errors"][0].get("message", str(result["errors"])))
+    return result["data"]
+
+
+def login(base: str, user: str, password: str) -> str:
+    return request(f"{base}/auth/simple/login", {"username": user, "password": password})["token"]
+
+
+def group_emails(base: str, password: str) -> dict[str, set[str]]:
+    """Email dei membri di ogni gruppo, lette con l'account di sola lettura."""
+    token = login(base, READER, password)
+    groups = graphql(base, token, "{ groups { displayName users { email } } }")["groups"]
+    return {g["displayName"]: {u["email"].strip() for u in g["users"] if u.get("email")} for g in groups}
+
+
+# --- configurazione di Gatus ---------------------------------------------------------------------------------------
+
+def q(value: str) -> str:
+    """Stringa YAML tra virgolette (una stringa JSON lo è)."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def write_if_changed(path: Path, text: str) -> bool:
+    """Gatus ricarica la configurazione quando un file cambia: si riscrive solo se il contenuto è diverso."""
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+    return True
+
+
+def alerting_yaml(plan: dict, emails: dict[str, set[str]], fallback: str, insecure: bool) -> tuple[str, dict]:
+    """alerting.yaml e destinatari di ogni gruppo di controlli. Un gruppo lldap vuoto (o inesistente) passa agli
+    amministratori del monitoraggio; se anche quelli mancano, all'indirizzo fallback (mai nessun destinatario: Gatus
+    scarterebbe la configurazione)."""
+    def resolve(groups: list[str]) -> list[str]:
+        return sorted(set().union(*(emails.get(g, set()) for g in groups)))
+
+    default = resolve(plan["default"]) or [fallback]
+    resolved = {"(predefiniti)": default}
+    lines = [HEADER.format("sincronizzazione da lldap (monitoring-sync)"),
+             "# SMTP_* dal .env, sostituite da Gatus all'avvio: nessuna password in questo file.",
+             "alerting:", "  email:",
+             '    from: "${SMTP_FROM}"', '    username: "${SMTP_USERNAME}"', '    password: "${SMTP_PASSWORD}"',
+             '    host: "${SMTP_HOST}"', "    port: ${SMTP_PORT}"]
+    if insecure:
+        lines += ["    client:", "      insecure: true"]
+    lines.append(f"    to: {q(','.join(default))}")
+    overrides = []
+    for group, groups in plan["groups"].items():
+        to = resolve(groups) or default
+        resolved[group] = to
+        if to != default:
+            overrides += [f"      - group: {q(group)}", f"        to: {q(','.join(to))}"]
+    if overrides:
+        lines += ["    overrides:", *overrides]
+    return "\n".join(lines) + "\n", resolved
+
+
+def endpoint(name: str, group: str, url: str, interval: str, description: str) -> list[str]:
+    condition = "[CONNECTED] == true" if url.startswith("tcp://") else "[STATUS] == 200"
+    return [
+        f"  - name: {q(name)}",
+        f"    group: {q(group)}",
+        f"    url: {q(url)}",
+        f"    interval: {interval}",
+        "    client:",
+        "      timeout: 10s",
+        "    conditions:",
+        f"      - {q(condition)}",
+        "    alerts:",
+        "      - type: email",
+        # Tre controlli falliti di fila (3 minuti con l'intervallo predefinito): niente avvisi per un riavvio.
+        "        failure-threshold: 3",
+        "        success-threshold: 2",
+        "        send-on-resolved: true",
+        f"        description: {q(description)}",
+    ]
+
+
+def external_endpoint(name: str, group: str, token: str, heartbeat: bool, description: str) -> list[str]:
+    """Controllo inviato da monitoring-sync. Con heartbeat, nessun invio per 20 minuti (monitoring-sync fermo) è un
+    errore."""
+    lines = [f"  - name: {q(name)}", f"    group: {q(group)}", f"    token: {q(token)}"]
+    if heartbeat:
+        lines += ["    heartbeat:", "      interval: 20m"]
+    return lines + [
+        "    alerts:",
+        "      - type: email",
+        # Due invii di fila (10 minuti): niente avvisi per un container che si riavvia durante un aggiornamento.
+        "        failure-threshold: 2",
+        "        success-threshold: 1",
+        "        send-on-resolved: true",
+        f"        description: {q(description)}",
+    ]
+
+
+def gatus_key(group: str, name: str) -> str:
+    """Chiave di un endpoint nell'API di Gatus (come la calcola Gatus)."""
+    def clean(text: str) -> str:
+        text = text.strip().lower()
+        for c in "/_,.#+& ":
+            text = text.replace(c, "-")
+        return text
+    return f"{clean(group)}_{clean(name)}"
+
+
+# --- controlli inviati da monitoring-sync ---------------------------------------------------------------------------
+
+def container_problems(containers: list[dict], project: str) -> list[str]:
+    """Container del progetto compose non sani (healthcheck) o in riavvio continuo. Quelli fermati a mano non contano:
+    se serviva, lo segnala il controllo health del servizio."""
+    problems = []
+    for c in containers:
+        labels = c.get("Labels") or {}
+        if labels.get("com.docker.compose.project") != project or labels.get("com.docker.compose.oneoff") == "True":
+            continue
+        name = (c.get("Names") or ["?"])[0].lstrip("/")
+        if c.get("State") in ("restarting", "dead"):
+            problems.append(f"{name}: si riavvia di continuo" if c["State"] == "restarting" else f"{name}: dead")
+        elif "(unhealthy)" in c.get("Status", ""):
+            problems.append(f"{name}: non sano (healthcheck)")
+    return problems
+
+
+def disk_problems(min_free: float, extra: str) -> list[str]:
+    problems, seen = [], set()
+    for path, label in DISK_PATHS:
+        try:
+            device = os.stat(path).st_dev
+            st = os.statvfs(path)
+        except OSError:
+            continue
+        if device in seen or not st.f_blocks:
+            continue
+        seen.add(device)
+        free = 100 * st.f_bavail / st.f_blocks
+        if free < min_free:
+            problems.append(f"{label or extra or path}: {free:.0f}% libero ({st.f_bavail * st.f_frsize / 1e9:.1f} GB)")
+    return problems
+
+
+def push(gatus: str, token: str, group: str, name: str, problems: list[str]) -> None:
+    params = {"success": "false" if problems else "true"}
+    if problems:
+        params["error"] = "; ".join(problems)[:1000]
+    req = urllib.request.Request(f"{gatus}/api/v1/endpoints/{gatus_key(group, name)}/external?"
+                                 + urllib.parse.urlencode(params),
+                                 method="POST", headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        response.read()
+
+
+def report(gatus: str, docker: str, plan_data: dict) -> None:
+    """Stato dei container di ogni gruppo e spazio sui dischi, inviati a Gatus."""
+    token = PUSH_TOKEN.read_text(encoding="utf-8").strip()
+    disks = disk_problems(float(os.environ.get("MONITORING_DISK_MIN_FREE") or 10),
+                          os.environ.get("MONITORING_DISK_EXTRA", ""))
+    push(gatus, token, INFRA_GROUP, DISKS, disks)
+    try:
+        with urllib.request.urlopen(f"{docker}/containers/json?all=1", timeout=15) as response:
+            containers = json.loads(response.read())
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        # Senza l'API di Docker lo dice solo il controllo di homelab-edge; gli altri restano com'erano.
+        push(gatus, token, INFRA_GROUP, CONTAINERS, [f"API di Docker (docker-proxy) non raggiungibile: {e}"])
+        return
+    for group, project in plan_data.get("projects", {}).items():
+        push(gatus, token, group, CONTAINERS, container_problems(containers, project))
+
+
+# --- impostazioni e servizi (solo sul server: usa il kit) ----------------------------------------------------------
+
+def load_kit():
+    sys.path.insert(0, str(ROOT / "kit"))
+    import edge  # noqa: E402  (kit/edge.py: stesse regole di lettura di .env e servizi)
+    return edge
+
+
+def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
+    """Impostazioni, destinatari e progetto compose per gruppo (sync.json) e testo di endpoints.yaml."""
+    edge = load_kit()
+    args.dev = False
+    args.services = []
+    env = edge.settings(args)
+    found: dict = {}
+    for path in edge.service_files(args, env):
+        edge.read_services(path, found)
+    services = {s["id"]: s for s in edge.load_services(args, env)}
+    admin = services["monitoring"]["admin_group"] if "monitoring" in services else env["USERS_ADMIN_GROUP"]
+    if not admin:
+        sys.exit("Il servizio monitoring ha admin_group vuoto: serve il gruppo che riceve gli avvisi.")
+    interval = env.get("MONITORING_INTERVAL") or "1m"
+    lines = [HEADER.format("monitor.py setup"),
+             "# Un file della cartella di configurazione: Gatus la legge tutta (alerting.yaml lo scrive monitoring-sync).",
+             "skip-invalid-config-update: true",
+             "storage:", "  type: sqlite", "  path: /data/data.db",
+             "ui:", f"  title: {q('Stato dei servizi | ' + env['EDGE_NAME'])}", f"  header: {q('Stato dei servizi')}",
+             "endpoints:"]
+    for name, url in INFRA:
+        lines += endpoint(name, INFRA_GROUP, url, interval, f"{name} non risponde: accesso o database dei servizi a rischio.")
+    # L'email di Gatus non riporta il dettaglio dei controlli inviati (quali container, quale disco): sta nella pagina.
+    page = f" Dettagli: https://{env.get('MONITORING_HOST') or 'stato.' + env['BASE_DOMAIN']}"
+    external = ["external-endpoints:"]
+    external += external_endpoint(CONTAINERS, INFRA_GROUP, token, True,
+                                  "Container di homelab-edge non sani o in riavvio continuo (backup compresi)." + page)
+    external += external_endpoint(DISKS, INFRA_GROUP, token, True,
+                                  f"Disco quasi pieno (meno del {env.get('MONITORING_DISK_MIN_FREE') or 10}% libero)." + page)
+    recipients = {"default": [admin], "groups": {},
+                  "projects": {INFRA_GROUP: env.get("COMPOSE_PROJECT_NAME") or "homelab-edge"}}
+    checks = [(INFRA_GROUP, name, url) for name, url in INFRA]
+    checks += [(INFRA_GROUP, CONTAINERS, f"container del progetto {recipients['projects'][INFRA_GROUP]}"),
+               (INFRA_GROUP, DISKS, "dischi di homelab-edge e di Docker")]
+    for sid, (path, spec) in found.items():
+        urls = spec.get("health", [])
+        if isinstance(urls, str):
+            urls = [urls]
+        if not urls:
+            continue
+        service = services[sid]
+        for i, url in enumerate(edge.expand(urls, env, f"{edge.show(path)} [services.{sid}]")):
+            if not url.startswith(("http://", "https://", "tcp://")):
+                sys.exit(f"{edge.show(path)} [services.{sid}]: health {url!r} non è http(s):// né tcp://")
+            name = service["name"] if i == 0 else f"{service['name']} ({i + 1})"
+            lines += endpoint(name, sid, url, interval, f"{service['name']} non risponde.")
+            checks.append((sid, name, url))
+        recipients["groups"][sid] = [g for g in (service["admin_group"], admin) if g]
+        project = spec.get("compose_project") or sid
+        recipients["projects"][sid] = project
+        external += external_endpoint(CONTAINERS, sid, token, False,
+                                      f"Container di {service['name']} non sani o in riavvio continuo (backup compresi)."
+                                      + page)
+        checks.append((sid, CONTAINERS, f"container del progetto {project}"))
+    return env, recipients, checks, {"endpoints.yaml": "\n".join(lines + external) + "\n"}
+
+
+def compose_cmd(args, env_path: Path) -> list[str]:
+    compose = Path(args.compose or os.environ.get("EDGE_COMPOSE_FILE") or ROOT / "docker-compose.yml")
+    cmd = ["docker", "compose", "-f", str(compose)]
+    if env_path.exists():
+        cmd += ["--env-file", str(env_path)]
+    return cmd
+
+
+def secret(path: Path) -> str:
+    """Segreto in data/secrets, generato la prima volta."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(secrets.token_hex(24), encoding="utf-8")
+    try:
+        path.parent.chmod(0o700)
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return path.read_text(encoding="utf-8").strip()
+
+
+def check_logs() -> None:
+    """Avviso per i container con log senza limite (driver json-file senza max-size): riempiono il disco."""
+    ids = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True).stdout.split()
+    if not ids:
+        return
+    out = subprocess.run(["docker", "inspect", "--format", "{{.Name}}|{{json .HostConfig.LogConfig}}", *ids],
+                         capture_output=True, text=True).stdout
+    unlimited = []
+    for line in out.splitlines():
+        name, _, config = line.partition("|")
+        try:
+            log = json.loads(config)
+        except ValueError:
+            continue
+        if log.get("Type") == "json-file" and "max-size" not in (log.get("Config") or {}):
+            unlimited.append(name.lstrip("/"))
+    if unlimited:
+        print(f"Attenzione: {len(unlimited)} container scrivono log senza limite ({', '.join(sorted(unlimited)[:5])}"
+              f"{', ...' if len(unlimited) > 5 else ''}). Vedi docs/server.md, rotazione dei log.")
+
+
+def ensure_reader(args, env: dict, base: str, password: str) -> None:
+    """Account monitoring-reader in lldap_strict_readonly, con la password di data/secrets (riallineata a ogni setup)."""
+    edge = load_kit()
+    admin_password = (edge.data_dir(False) / "secrets" / "lldap_admin_password").read_text(encoding="utf-8").strip()
+    token = edge.lldap_login(base, admin_password)
+    users = {u["id"] for u in graphql(base, token, "{ users { id } }")["users"]}
+    if READER not in users:
+        graphql(base, token, "mutation($u: CreateUserInput!) { createUser(user: $u) { id } }",
+                {"u": {"id": READER, "email": f"{READER}@homelab.invalid", "displayName": "Monitoraggio (sola lettura)"}})
+        print(f"Utente creato in lldap: {READER}")
+    groups = {g["displayName"]: g["id"] for g in graphql(base, token, "{ groups { id displayName } }")["groups"]}
+    try:
+        graphql(base, token, "mutation($u: String!, $g: Int!) { addUserToGroup(userId: $u, groupId: $g) { ok } }",
+                {"u": READER, "g": groups["lldap_strict_readonly"]})
+    except RuntimeError as e:
+        if "UNIQUE" not in str(e).upper() and "already" not in str(e).lower():
+            raise
+    subprocess.run([*compose_cmd(args, Path(env["_ENV_FILE"])), "exec", "-T", "lldap", "/app/lldap_set_password",
+                    "--base-url", "http://localhost:17170", "--admin-username", "admin", "--admin-password",
+                    admin_password, "--username", READER, "--password", password],
+                   check=True, capture_output=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
+
+
+def sync_once(base: str, fallback: str, insecure: bool, quiet: bool = False) -> dict:
+    plan_data = json.loads(SYNC.read_text(encoding="utf-8"))
+    text, resolved = alerting_yaml(plan_data, group_emails(base, PASSWORD.read_text(encoding="utf-8").strip()),
+                                   fallback, insecure)
+    if write_if_changed(CONFIG / "alerting.yaml", text) and not quiet:
+        print("Destinatari aggiornati: " + "; ".join(f"{g} -> {', '.join(to)}" for g, to in resolved.items()), flush=True)
+    return resolved
+
+
+# --- comandi -------------------------------------------------------------------------------------------------------
+
+def cmd_setup(args) -> None:
+    env, recipients, checks, files = plan(args, secret(PUSH_TOKEN))
+    if not env.get("SMTP_HOST") or not env.get("SMTP_FROM"):
+        sys.exit("Mancano SMTP_HOST o SMTP_FROM nel .env: Gatus manda gli avvisi con lo stesso server di Authelia.")
+    for name, text in files.items():
+        write_if_changed(CONFIG / name, text)
+    write_if_changed(SYNC, json.dumps(recipients, indent=2) + "\n")
+    password = secret(PASSWORD)
+    base = "http://127.0.0.1:17170"
+    ensure_reader(args, env, base, password)
+    resolved = sync_once(base, env["SMTP_FROM"], env.get("SMTP_TLS", "true").lower() == "false", quiet=True)
+    if not args.no_start:
+        subprocess.run([*compose_cmd(args, Path(env["_ENV_FILE"])), "up", "-d", "gatus", "monitoring-sync"],
+                       check=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
+    print(f"Monitoraggio pronto: https://{env.get('MONITORING_HOST') or 'stato.' + env['BASE_DOMAIN']}")
+    print_plan(checks, resolved)
+    check_logs()
+
+
+def print_plan(checks: list, resolved: dict | None) -> None:
+    for group, name, url in checks:
+        to = (resolved or {}).get(group) or (resolved or {}).get("(predefiniti)")
+        print(f"  [{group}] {name}: {url}" + (f" -> {', '.join(to)}" if to else ""))
+
+
+def cmd_show(args) -> None:
+    env, recipients, checks, _ = plan(args)
+    print("Gruppi lldap che ricevono gli avvisi:")
+    print(f"  {INFRA_GROUP} e predefiniti: {', '.join(recipients['default'])}")
+    for group, groups in recipients["groups"].items():
+        print(f"  {group}: {', '.join(groups)}")
+    print("Controlli:")
+    print_plan(checks, None)
+
+
+def cmd_sync(args) -> None:
+    base = os.environ.get("LLDAP_URL", "http://lldap:17170").rstrip("/")
+    fallback = os.environ.get("SMTP_FROM", "")
+    insecure = os.environ.get("SMTP_TLS", "true").lower() == "false"
+    heartbeat = os.environ.get("MONITORING_HEARTBEAT_URL", "").strip()
+    gatus = os.environ.get("GATUS_URL", "http://gatus:8080").rstrip("/")
+    docker = os.environ.get("DOCKER_API", "http://docker-proxy:2375").rstrip("/")
+    while True:
+        try:
+            sync_once(base, fallback, insecure)
+        except (urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
+            # lldap fermo o in riavvio: restano i destinatari di prima.
+            print(f"Destinatari non aggiornati (restano quelli di prima): {e}", file=sys.stderr, flush=True)
+        try:
+            report(gatus, docker, json.loads(SYNC.read_text(encoding="utf-8")))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            # Gatus fermo o in riavvio: dopo 20 minuti senza invii avvisa da sé (heartbeat).
+            print(f"Stato di container e dischi non inviato a Gatus: {e}", file=sys.stderr, flush=True)
+        if heartbeat:
+            # Battito verso un servizio esterno (es. healthchecks.io) solo se Gatus risponde: se si ferma il server, o
+            # Gatus, il servizio esterno non lo riceve più e avvisa da sé.
+            try:
+                request(f"{gatus}/health")
+                request(heartbeat)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                print(f"Battito non inviato: {e}", file=sys.stderr, flush=True)
+        if not args.every:
+            return
+        time.sleep(args.every)
+
+
+def main() -> None:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--env-file", help="file delle impostazioni")
+    common.add_argument("--compose", help="compose che include monitoring/compose.yml")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("setup", parents=[common], help="controlli, account di sola lettura, destinatari, avvio")
+    p.add_argument("--no-start", action="store_true", help="non avviare Gatus e monitoring-sync")
+    p.set_defaults(func=cmd_setup)
+    p = sub.add_parser("show", parents=[common], help="controlli e gruppi dei destinatari")
+    p.set_defaults(func=cmd_show)
+    p = sub.add_parser("sync", help="destinatari da lldap (nel container monitoring-sync)")
+    p.add_argument("--every", type=int, default=0, help="ripeti ogni N secondi (0 = una volta)")
+    p.set_defaults(func=cmd_sync)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,79 @@
+# Monitoraggio dei servizi del server: Gatus controlla ogni minuto Traefik, Authelia, lldap, il database condiviso e i
+# servizi con il campo health nella loro dichiarazione, e scrive agli amministratori quando uno smette di rispondere
+# (e quando torna). I destinatari sono gli utenti di lldap: per ogni servizio il suo admin_group, più il gruppo
+# monitoring-admin per tutti. monitoring-sync segnala a Gatus anche i container non sani o in riavvio continuo (backup
+# vecchi compresi) e il disco quasi pieno. Pagina di stato su https://MONITORING_HOST, dietro Authelia (gruppo
+# monitoring).
+# Preparazione: python3 monitoring/monitor.py setup, da rilanciare dopo ogni modifica ai servizi. Guida:
+# docs/monitoraggio.md.
+
+services:
+  gatus:
+    image: twinproduction/gatus:v5.38.0
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      # Cartella: Gatus legge tutti i suoi file e li ricarica quando cambiano (i destinatari li riscrive
+      # monitoring-sync).
+      GATUS_CONFIG_PATH: /config
+      # Stesso server di posta di Authelia, sostituito da Gatus nella configurazione (alerting.yaml).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes:
+      - ./data/config:/config:ro
+      - data:/data
+    # edge: i servizi (nomi dei container) e Internet per la posta; homelab-db: il database condiviso.
+    networks:
+      - edge
+      - homelab-db
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.monitoring.rule=Host(`${MONITORING_HOST:-stato.${BASE_DOMAIN}}`)
+      - traefik.http.routers.monitoring.entrypoints=websecure
+      # Nessun accesso proprio: Authelia lascia passare solo il gruppo del servizio "monitoring"
+      # (services.d/monitoring.toml).
+      - traefik.http.routers.monitoring.middlewares=authelia@docker,security-headers@file
+      - traefik.http.services.monitoring.loadbalancer.server.port=8080
+
+  # Ogni 5 minuti: destinatari degli avvisi dai gruppi di lldap (account di sola lettura), stato dei container
+  # (dall'API di Docker in sola lettura) e spazio libero sui dischi inviati a Gatus, battito facoltativo verso un
+  # servizio esterno (MONITORING_HEARTBEAT_URL) per sapere anche quando si ferma tutto il server.
+  monitoring-sync:
+    image: python:3.13.9-alpine3.22
+    restart: unless-stopped
+    command: ["python", "/app/monitor.py", "sync", "--every", "300"]
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      MONITORING_DATA: /data
+      # Indirizzo a cui vanno gli avvisi se nessun gruppo ha destinatari (mai una configurazione senza).
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TLS: ${SMTP_TLS:-true}
+      MONITORING_HEARTBEAT_URL: ${MONITORING_HEARTBEAT_URL:-}
+      MONITORING_DISK_MIN_FREE: ${MONITORING_DISK_MIN_FREE:-10}
+      MONITORING_DISK_EXTRA: ${MONITORING_DISK_EXTRA:-}
+    volumes:
+      - ./monitor.py:/app/monitor.py:ro
+      # Anche il disco della cartella di homelab-edge.
+      - ./data:/data
+      # Volume vuoto: sta nella cartella dati di Docker (immagini, volumi, log), di cui si misura lo spazio libero
+      # senza montare altro del server.
+      - disk-probe:/disks/docker:ro
+      # Facoltativo, un altro disco da controllare (es. quello dei backup): cartella del server in sola lettura.
+      - ${MONITORING_DISK_EXTRA:-./data}:/disks/extra:ro
+    # lldap e Gatus sulla rete edge, che ha anche Internet (battito); il proxy dell'API di Docker su docker-api.
+    networks:
+      - edge
+      - docker-api
+    depends_on:
+      - gatus
+      - docker-proxy
+
+volumes:
+  # Storico dei controlli (SQLite).
+  data:
+    name: homelab-monitoring-data
+  disk-probe:
+    name: homelab-monitoring-disk-probe

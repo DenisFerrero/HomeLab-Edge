@@ -3,9 +3,17 @@
 # le etichette di Traefik i suoi indirizzi: docs/aggiungere-un-servizio.md.
 #
 # Tutto sta in kit/, la stessa cartella che i progetti copiano per la modalità standalone (docs/standalone.md).
-# Preparazione: cp .env.example .env, compilarlo, poi kit/setup.sh. Avvio: docker compose up -d (il .env attiva il
-# profilo "standalone" con COMPOSE_PROFILES).
+# In più il database PostgreSQL condiviso dai servizi (database/, docs/database.md), un solo Watchtower per gli
+# aggiornamenti dei loro container (updates/, docs/aggiornamenti.md) e il monitoraggio con gli avvisi agli
+# amministratori (monitoring/, docs/monitoraggio.md), che i progetti non copiano: in standalone hanno i loro database e
+# Watchtower.
+# Preparazione: cp .env.example .env, compilarlo, poi kit/setup.sh, python3 database/database.py setup e
+# python3 monitoring/monitor.py setup. Avvio: docker compose up -d (il .env attiva il profilo "standalone" con
+# COMPOSE_PROFILES).
 name: homelab-edge
 
 include:
   - kit/compose.edge.yml
+  - database/compose.yml
+  - updates/compose.yml
+  - monitoring/compose.yml

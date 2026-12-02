@@ -1,0 +1,24 @@
+# Database dei servizi nel PostgreSQL condiviso (database/compose.yml). Da qui database/database.py crea database,
+# account dedicati ed estensioni; si rilancia dopo ogni modifica (python3 database/database.py setup): aggiunge
+# quello che manca, non cancella nulla. Guida: docs/database.md.
+#
+# Campi di ogni database [databases.<nome>] (il nome è quello del database):
+#   owner        account dedicato del servizio (predefinito: il nome del database); proprietario del database, non
+#                superutente, l'unico che lo può aprire. La password la genera database.py in
+#                database/data/secrets/db_<owner>: va nel .env del servizio.
+#   extensions   estensioni create dal superutente (anche quelle che l'account non potrebbe creare da sé)
+#   recreate     true se il servizio ripristina i suoi dump cancellando e ricreando il database (car-tracking):
+#                l'account ha CREATEDB e template1 ha già le stesse estensioni e gli stessi permessi, così anche un
+#                database ricreato li ha. Con TimescaleDB l'account può scrivere nel catalogo dell'estensione nei
+#                propri database e impostare timescaledb.restoring: pg_restore funziona senza superutente.
+#
+# Più servizi con recreate = true condividono template1: ognuno vede lì solo i permessi del proprio account.
+
+[databases.car_tracking]
+owner = "car_tracking"
+extensions = ["timescaledb", "citext", "pg_stat_statements"]
+recreate = true
+
+[databases.travelplanner]
+owner = "travelplanner"
+extensions = ["postgis"]
