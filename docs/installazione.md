@@ -85,6 +85,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `UPDATES_SCHEDULE`, `UPDATES_NOTIFICATION_URL` | aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
 | `MONITORING_HOST`, `MONITORING_INTERVAL`, `MONITORING_HEARTBEAT_URL` | pagina di stato, frequenza dei controlli, battito esterno ([Monitoraggio](monitoraggio.md)) |
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
+| `MONITORING_CERT_MIN_DAYS` | giorni prima della scadenza di un certificato per l'avviso, 14 ([Monitoraggio](monitoraggio.md#certificati)) |
 | `MONITORING_SMART` | `true` per gli avvisi sulla salute dei dischi ([Preparazione del server](server.md#salute-dei-dischi-smart)) |
 | `OFFSITE_*` | copia dei backup fuori dal server ([Copia dei backup fuori dal server](backup-offsite.md)) |
 | `EDGE_ACCESS_LOG`, `CROWDSEC_BOUNCER_KEY`, `CROWDSEC_API_PORT` | registro degli accessi di Traefik e chiave del firewall bouncer ([CrowdSec](crowdsec.md)) |

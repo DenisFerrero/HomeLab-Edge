@@ -33,7 +33,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   (usa `kit/edge.py` per leggerle) e crea l'account lldap `monitoring-reader` (`lldap_strict_readonly`, mai uno con
   permessi di scrittura); `monitor.py sync` (container `monitoring-sync`, senza kit) riscrive i destinatari dai
   gruppi `admin_group` + `monitoring-admin` e invia a Gatus (endpoint esterni) stato dei container per progetto
-  compose (`compose_project`) e spazio su disco. Mai email o password nei file del repository: stanno in lldap e nel
+  compose (`compose_project`), spazio su disco e certificati (TLS verso `traefik:443` con il nome pubblico di ogni
+  indirizzo: `AUTH_HOST`, `USERS_HOST`, `hosts` e `redirect_uris` https dei servizi). Mai email o password nei file del repository: stanno in lldap e nel
   `.env` (Gatus sostituisce `${SMTP_*}`).
 
 ## Verifiche
