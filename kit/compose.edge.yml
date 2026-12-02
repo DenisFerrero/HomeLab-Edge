@@ -1,4 +1,4 @@
-# homelab-edge kit 1.1.1: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
+# homelab-edge kit 1.2.0: ingresso del server (Traefik, HTTPS con Let's Encrypt) e accesso comune ai servizi
 # (Authelia con utenti e gruppi in lldap). Si usa con "include" dal compose principale:
 #   - in homelab-edge (docker-compose.yml), che serve tutti i servizi del server;
 #   - nei singoli progetti (modalità standalone), copiando la cartella kit: stesso file, stesse etichette.
@@ -14,6 +14,8 @@ services:
     restart: unless-stopped
     command:
       - --providers.docker=true
+      # API di Docker dal proxy in sola lettura, non dal socket (che equivale a root sul server).
+      - --providers.docker.endpoint=tcp://docker-proxy:2375
       - --providers.docker.exposedbydefault=false
       # I servizi sono raggiunti sulla rete edge anche se ne hanno altre (database, interne).
       - --providers.docker.network=edge
@@ -46,7 +48,6 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
       - ./data/prod/letsencrypt:/letsencrypt
     networks:
@@ -56,6 +57,25 @@ services:
         # l'emittente dei token, senza uscire dal server e rientrare dal router.
         aliases:
           - ${AUTH_HOST:-auth.${BASE_DOMAIN}}
+      docker-api:
+    depends_on:
+      - docker-proxy
+
+  # API di Docker in sola lettura per Traefik (e per il monitoraggio di homelab-edge): elenco dei container ed eventi,
+  # nient'altro. Chi la raggiunge non può creare container, leggere volumi o eseguire comandi, come potrebbe invece con
+  # il socket montato direttamente. Raggiungibile solo dalla rete interna docker-api.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    profiles: [standalone]
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      # Predefinito del proxy, scritto per chiarezza: nessuna richiesta che cambia qualcosa.
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
 
   # Pagina di accesso e fornitore OpenID Connect su https://AUTH_HOST. La configurazione la genera edge.py in
   # data/prod/authelia dalle dichiarazioni dei servizi e dal .env; sessioni, passkey e consensi in SQLite.
@@ -135,6 +155,12 @@ services:
       - ./data/prod:/data
       - ${EDGE_BACKUP_DIR:-./backups}:/backups
     network_mode: none
+    # Non sano se l'ultimo backup non è riuscito o ha più di 26 ore (docker ps, monitoraggio di homelab-edge). Il
+    # primo giorno resta "starting" fino al primo backup notturno.
+    healthcheck:
+      test: ["CMD-SHELL", "find /backups/last-backup.json -mmin -1560 | grep -q . && grep -q '\"ok\":true' /backups/last-backup.json"]
+      interval: 30m
+      start_period: 26h
 
 networks:
   # Rete comune con i servizi, che nelle etichette usano sempre "edge". Senza homelab-edge la crea questo file;
@@ -144,4 +170,7 @@ networks:
     external: ${EDGE_EXTERNAL:-false}
   # Authelia e lldap (LDAP sulla 3890) senza passare dalla rete dei servizi.
   auth:
+    internal: true
+  # Traefik (e il monitoraggio di homelab-edge) con il proxy dell'API di Docker.
+  docker-api:
     internal: true

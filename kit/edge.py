@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homelab-edge kit 1.1.1 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
+"""homelab-edge kit 1.2.0 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
 dalle dichiarazioni dei servizi (file TOML).
 
 Un solo file, solo libreria standard di Python (3.11+): si copia così com'è (con il resto della cartella kit) nei
@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-KIT_VERSION = "1.1.1"
+KIT_VERSION = "1.2.0"
 AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
 

@@ -1,4 +1,4 @@
-# homelab-edge kit 1.1.1, sviluppo: Authelia, lldap e Mailpit sul PC, senza Traefik (Authelia serve da sé l'HTTPS con
+# homelab-edge kit 1.2.0, sviluppo: Authelia, lldap e Mailpit sul PC, senza Traefik (Authelia serve da sé l'HTTPS con
 # un certificato autofirmato). Si usa con "include" dal compose di sviluppo (homelab-edge o un progetto in modalità
 # standalone), nel profilo "standalone"; si prepara e si avvia con dev.sh, che genera la configurazione in data/dev.
 #   Authelia  https://127.0.0.1:9091   (127.0.0.1, non localhost: è il dominio del cookie)

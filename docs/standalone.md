@@ -13,7 +13,7 @@ certificati `letsencrypt`, middleware `authelia@docker` e `security-headers@file
 | File | A cosa serve |
 |---|---|
 | `edge.py` | genera la configurazione di Authelia e i gruppi in lldap dalle dichiarazioni dei servizi; un solo file, solo libreria standard di Python 3.11+, versione nell'intestazione (`edge.py version`) |
-| `compose.edge.yml` | Traefik, Authelia, lldap e backup in produzione, tutti nel profilo `standalone`; dichiara la rete `edge` |
+| `compose.edge.yml` | Traefik, Authelia, lldap e backup in produzione, tutti nel profilo `standalone`; dichiara la rete `edge`. Traefik legge i container dal proxy `docker-proxy` (API di Docker in sola lettura), non dal socket |
 | `compose.edge.dev.yml` | Authelia, lldap e Mailpit in sviluppo, profilo `standalone` |
 | `traefik-dynamic.yml` | opzioni TLS `modern@file`, middleware `security-headers@file`, `compress@file`, `ratelimit@file` |
 | `setup.sh`, `dev.sh` | preparazione in produzione e in sviluppo |
@@ -88,6 +88,7 @@ definiti sia nel `.env` del progetto sia in quello di homelab-edge.
 | Chi legge `service.toml` | il kit del progetto (`EDGE_SERVICES=edge/service.toml`) | homelab-edge (`include` in `services.toml`) |
 | Preparazione | `infra/edge/setup.sh` | `kit/setup.sh` in homelab-edge |
 | Segreto del client | `infra/edge/data/prod/secrets/oidc_client_<id>` | `homelab-edge/kit/data/prod/secrets/oidc_client_<id>` |
+| Database | quello del progetto (profilo `standalone`), con un account dedicato | il [database condiviso](database.md) di homelab-edge (`DATABASE_EXTERNAL=true`) |
 
 Variabili del kit nel `.env` del progetto, in standalone (le stesse di `.env.example` di homelab-edge):
 
@@ -189,3 +190,6 @@ python kit/edge.py version                   # in homelab-edge
 
 Ogni file del kit riporta la versione nell'intestazione. Conviene che tutti i progetti usino la stessa: i dati
 (`data/`) sono compatibili tra progetti con la stessa versione.
+
+Dal kit 1.2.0 Traefik non monta più il socket di Docker ma passa da `docker-proxy`, e `edge-backup` diventa non sano
+(`docker ps`) se l'ultimo backup non è riuscito o ha più di 26 ore: dopo la copia basta `docker compose up -d`.
