@@ -9,6 +9,7 @@ services.toml (health, admin_group) ──monitor.py setup──> controlli di G
 lldap: membri dei gruppi -admin ──monitoring-sync, ogni 5 min──> destinatari (alerting.yaml)
 docker-proxy: stato dei container, dischi ──monitoring-sync, ogni 5 min──> Gatus (controlli inviati)
 Gatus ──3 controlli falliti di fila──> email (SMTP di Authelia) ──> amministratori del servizio + monitoring-admin
+monitoring-sync ──immagine nuova di un container, Gatus fermo──> email (SMTP di Authelia) ──> stessi destinatari
 ```
 
 ## Chi riceve cosa
@@ -17,6 +18,8 @@ Gatus ──3 controlli falliti di fila──> email (SMTP di Authelia) ──> 
 |---|---|
 | Traefik, Authelia, lldap, database condiviso, container di homelab-edge, spazio su disco, certificati | membri di `monitoring-admin` |
 | un servizio con `health` (car-tracking, Travel Planner, Immich) e i suoi container | membri del suo `admin_group` (es. `car-tracking-admin`) e di `monitoring-admin` |
+| [aggiornamenti](#aggiornamenti) di un servizio (Watchtower o a mano) | come gli avvisi del servizio |
+| [Gatus fermo](#gatus-fermo) | membri di `monitoring-admin` |
 
 - `monitoring-admin` è l'`admin_group` del servizio `monitoring` (`services.d/monitoring.toml`): riceve tutto.
   `kit/setup.sh` ci mette il primo amministratore, come in tutti i gruppi.
@@ -35,8 +38,8 @@ password la genera `monitor.py setup` in `monitoring/data/secrets/lldap_password
 
 ## Installazione
 
-Nel `.env`: `MONITORING_HOST` (DNS verso il server, come gli altri indirizzi) e, se si vuole, il battito esterno
-(sotto). La posta è quella di Authelia (`SMTP_*`). Poi:
+Nel `.env`: `MONITORING_HOST` (DNS verso il server, come gli altri indirizzi). La posta è quella di Authelia
+(`SMTP_*`). Poi:
 
 ```bash
 kit/setup.sh                          # regola di Authelia per MONITORING_HOST, gruppi monitoring e monitoring-admin
@@ -101,34 +104,42 @@ verifica come un browser (catena di Let's Encrypt e nome) e avvisa `monitoring-a
 Quale indirizzo e quanti giorni mancano li mostra la pagina di stato. L'elenco degli indirizzi lo scrive
 `monitor.py setup` (`monitor.py show` lo stampa): si rilancia dopo aver aggiunto un servizio.
 
+## Aggiornamenti
+
+Ogni 5 minuti `monitoring-sync` confronta l'immagine dei container con l'etichetta di Watchtower
+(`com.centurylinklabs.watchtower.enable=true`) con quella del giro prima: se è cambiata (aggiornamento notturno di
+[Watchtower](aggiornamenti.md) o `docker compose pull && docker compose up -d` a mano) manda un'email per servizio, con
+i container e le versioni (etichetta `org.opencontainers.image.version` dell'immagine, o l'inizio del suo
+identificativo). Destinatari come per gli avvisi del servizio; un progetto senza dichiarazione va a
+`monitoring-admin`. Se l'email non parte (posta irraggiungibile) riprova al giro dopo. Le immagini viste sono in
+`monitoring/data/updates.json`: al primo avvio le registra senza scrivere.
+
+## Gatus fermo
+
+Gatus non può avvisare di essere fermo lui stesso: se non risponde per 3 giri di fila (15 minuti) `monitoring-sync`
+scrive ai membri di `monitoring-admin` "Monitoraggio fermo", e di nuovo quando riparte. Se si ferma
+`monitoring-sync`, Gatus avvisa dopo 20 minuti senza invii (controlli "Container" di homelab-edge).
+
 ## Controllo da fuori
 
 Tutti i controlli partono dal server: non vedono un problema sul percorso da Internet (DNS sbagliato, router che non
 inoltra più la 443, indirizzo pubblico cambiato senza DNS dinamico) finché il certificato non si avvicina alla
-scadenza. Per saperlo subito serve un controllo da un'altra rete: un servizio gratuito di uptime (es. UptimeRobot o
-Better Stack) o un Gatus su un'altra macchina, che apra ogni 5 minuti
+scadenza, e se si spegne tutto il server (corrente, rete, disco pieno) nessuno può mandare l'avviso. Per saperlo
+subito serve un controllo da un'altra rete, facoltativo e fuori da homelab-edge: un servizio di uptime (es.
+UptimeRobot) o un Gatus su un'altra macchina, che apra ogni 5 minuti
 
 ```text
 https://<AUTH_HOST>/api/health     risposta 200 con {"status":"OK"}
 ```
 
 È la pagina di salute di Authelia: pubblica, senza accesso, e passa da DNS, router, Traefik e certificato. L'avviso
-arriva dal servizio esterno, con la sua email; in homelab-edge non serve altro. Il [battito esterno](#battito-esterno)
-copre l'altro verso: il server spento, o acceso ma che non riesce più a uscire, o Gatus fermo.
-
-## Battito esterno
-
-Se si spegne tutto il server (corrente, rete, disco pieno) nessuno può mandare l'avviso. `MONITORING_HEARTBEAT_URL`
-risolve con un servizio esterno a "battito" (es. healthchecks.io, gratuito, o la sua versione self-hosted su un'altra
-macchina): `monitoring-sync` lo chiama ogni 5 minuti, solo se Gatus risponde. Quando il battito non arriva più (server
-spento, Gatus fermo) avvisa il servizio esterno. Impostare lì un periodo di 5 minuti e una tolleranza di almeno 10.
+arriva dal servizio esterno, con la sua email.
 
 ## Limiti
 
 - Controlli dall'interno del server: non provano il percorso da Internet (DNS, router) se non quando il certificato
-  si avvicina alla scadenza; per quello il [controllo da fuori](#controllo-da-fuori). Il battito esterno copre il
-  server spento.
-- Gatus non si controlla da solo: lo copre il battito esterno (che parte solo se Gatus risponde).
+  si avvicina alla scadenza, e non avvisano se si spegne tutto il server; per quello il [controllo da
+  fuori](#controllo-da-fuori).
 - Container senza healthcheck: si vede solo il riavvio continuo, non un errore interno.
 - Le email di Gatus sono in inglese ("Alert triggered" / "Alert resolved"), con la descrizione in italiano.
 - Watchtower non aggiorna Gatus (versione fissata in `monitoring/compose.yml`): si aggiorna a mano come Traefik e
@@ -138,7 +149,7 @@ spento, Gatus fermo) avvisa il servizio esterno. Impostare lì un periodo di 5 m
 
 ```bash
 docker compose logs gatus             # controlli falliti, invio delle email
-docker compose logs monitoring-sync   # destinatari letti da lldap, battito
+docker compose logs monitoring-sync   # destinatari letti da lldap, email sugli aggiornamenti
 ```
 
 - "Destinatari non aggiornati": lldap fermo o password di `monitoring-reader` cambiata; si rilancia

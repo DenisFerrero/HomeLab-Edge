@@ -1,8 +1,9 @@
 # Passkey
 
 Per entrare nei servizi servono **due verifiche**: la password e una passkey (impronta, volto o PIN del telefono o
-del computer, oppure una chiave di sicurezza). Authelia le chiede insieme (`policy = "two_factor"`, predefinita);
-un servizio dichiarato con `policy = "one_factor"` chiede solo la password.
+del computer, oppure una chiave di sicurezza) o, in alternativa, un [codice a tempo](#codici-a-tempo) da un'app.
+Authelia le chiede insieme (`policy = "two_factor"`, predefinita); un servizio dichiarato con `policy = "one_factor"`
+chiede solo la password.
 
 Il comportamento descritto qui è stato provato con Authelia 4.39.28 (registrazione, accesso con passkey e password,
 utente senza gruppo).
@@ -51,5 +52,18 @@ valida vale per tutti i servizi sotto `BASE_DOMAIN`.
 
 ## Codici a tempo
 
-Con `TOTP_ENABLED=true` si può usare come secondo fattore anche un'app di codici (es. Aegis, Google
-Authenticator), registrata allo stesso modo. Predefinito: spento, solo passkey.
+In alternativa alla passkey, il secondo fattore può essere un **codice a tempo** (TOTP) di un'app di autenticazione:
+Aegis (Android, consigliata: libera, con backup cifrato), 2FAS, Google Authenticator, o il gestore di password se li
+genera. Serve per chi non ha un telefono o un computer con le passkey, o come riserva se si perde il telefono.
+
+- Si registra come la passkey: alla prima richiesta del secondo fattore **Altri metodi** → **Codice monouso**, oppure
+  da `https://AUTH_HOST/settings`; prima Authelia manda il codice per email, poi mostra il QR da inquadrare con
+  l'app.
+- Agli accessi Authelia propone il metodo usato l'ultima volta; **Altri metodi** passa all'altro.
+- Il codice cambia ogni 30 secondi: l'ora del telefono deve essere giusta (automatica).
+- Una passkey resta più sicura: non si può farsi rubare con una pagina falsa, un codice sì (lo si scrive a mano).
+  Chi ha entrambi usi la passkey e tenga il codice come riserva.
+- Telefono perso: un amministratore cancella il codice con
+  `docker compose exec authelia authelia storage user totp delete <utente> --config /config/configuration.yml`.
+
+Attivi in modo predefinito (`TOTP_ENABLED=true`); con `TOTP_ENABLED=false` restano solo le passkey.

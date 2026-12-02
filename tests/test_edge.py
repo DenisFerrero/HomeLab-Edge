@@ -49,6 +49,8 @@ class ReadEnvTest(unittest.TestCase):
         self.assertEqual(env["AUTH_HOST"], "auth.example.com")
         self.assertEqual(env["USERS_HOST"], "utenti.example.com")
         self.assertEqual(env["USERS_ADMIN_GROUP"], "lldap_admin")
+        # Codici a tempo attivi in alternativa alle passkey.
+        self.assertEqual(env["TOTP_ENABLED"], "true")
 
     def test_settings_without_domain(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +194,9 @@ class BuildConfigTest(unittest.TestCase):
         self.assertEqual(clients["immich"]["token_endpoint_auth_method"], "client_secret_post")
         self.assertIn("immich", clients["immich"]["scopes"])
         self.assertIn("immich_role", config["definitions"]["user_attributes"])
+        self.assertFalse(config["totp"]["disable"])
+        self.assertFalse(config["webauthn"]["disable"])
+        self.assertTrue(self.build(False, TOTP_ENABLED="false")["totp"]["disable"])
 
     def test_development(self):
         config = self.build(True)

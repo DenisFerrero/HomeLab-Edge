@@ -9,7 +9,7 @@ monitoring-admin), che ricevono anche gli avvisi di Traefik, Authelia, lldap e d
   monitor.py setup [--no-start]   controlli, account di sola lettura in lldap, destinatari, avvio di Gatus
   monitor.py show                 controlli e destinatari, senza scrivere nulla
   monitor.py sync [--every N]     (nel container monitoring-sync) ogni N secondi: destinatari da lldap, stato dei
-                                  container e spazio sui dischi inviati a Gatus, battito verso MONITORING_HEARTBEAT_URL
+                                  container e spazio sui dischi inviati a Gatus, email sugli aggiornamenti
 
 Impostazioni in ../.env e compose in ../docker-compose.yml rispetto a questa cartella.
 
@@ -19,8 +19,14 @@ o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi, i cer
 gli indirizzi pubblici (validi e lontani dalla scadenza) e, con MONITORING_SMART=true, la salute dei dischi
 (data/smart.json, scritto da smart.py sul server).
 
+monitoring-sync manda anche due email da sé, con il server di posta di Authelia (SMTP_*): quando un container con
+l'etichetta di Watchtower cambia immagine (aggiornamento notturno o a mano), agli stessi destinatari degli avvisi del
+servizio; e quando Gatus non risponde per GATUS_DOWN_ROUNDS giri, agli amministratori del monitoraggio (nessun altro
+controlla Gatus).
+
 File in data/ accanto a questo file: config/ (configurazione di Gatus: endpoints.yaml da setup, alerting.yaml da sync),
-sync.json (gruppi lldap e progetto compose di ogni gruppo di controlli), secrets/lldap_password (account
+sync.json (gruppi lldap, progetto compose e nome di ogni gruppo di controlli), updates.json (immagine dei container
+aggiornati da Watchtower, per riconoscere gli aggiornamenti), secrets/lldap_password (account
 monitoring-reader, nel gruppo lldap_strict_readonly: legge utenti e gruppi, non cambia nulla) e secrets/push_token
 (per inviare a Gatus i controlli esterni). setup si può rilanciare dopo ogni modifica ai servizi o al .env.
 """
@@ -28,6 +34,7 @@ import argparse
 import json
 import os
 import secrets
+import smtplib
 import socket
 import ssl
 import subprocess
@@ -36,6 +43,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +55,11 @@ CONFIG = DATA / "config"
 SYNC = DATA / "sync.json"
 PASSWORD = DATA / "secrets" / "lldap_password"
 PUSH_TOKEN = DATA / "secrets" / "push_token"
+UPDATES = DATA / "updates.json"
+# Etichetta dei container che Watchtower aggiorna da solo (updates/compose.yml).
+WATCHTOWER_LABEL = "com.centurylinklabs.watchtower.enable"
+# Giri di monitoring-sync con Gatus che non risponde prima dell'email (3 x 5 minuti).
+GATUS_DOWN_ROUNDS = 3
 READER = "monitoring-reader"
 INFRA_GROUP = "homelab-edge"
 # Controlli inviati da monitoring-sync (endpoint esterni di Gatus).
@@ -308,8 +322,9 @@ def push(gatus: str, token: str, group: str, name: str, problems: list[str]) -> 
         response.read()
 
 
-def report(gatus: str, docker: str, plan_data: dict) -> None:
-    """Stato dei container di ogni gruppo e spazio sui dischi, inviati a Gatus."""
+def report(gatus: str, docker: str, plan_data: dict) -> list[dict] | None:
+    """Stato dei container di ogni gruppo e spazio sui dischi, inviati a Gatus. Restituisce i container letti (None
+    senza l'API di Docker)."""
     token = PUSH_TOKEN.read_text(encoding="utf-8").strip()
     disks = disk_problems(float(os.environ.get("MONITORING_DISK_MIN_FREE") or 10),
                           os.environ.get("MONITORING_DISK_EXTRA", ""))
@@ -325,9 +340,145 @@ def report(gatus: str, docker: str, plan_data: dict) -> None:
     except (urllib.error.URLError, OSError, ValueError) as e:
         # Senza l'API di Docker lo dice solo il controllo di homelab-edge; gli altri restano com'erano.
         push(gatus, token, INFRA_GROUP, CONTAINERS, [f"API di Docker (docker-proxy) non raggiungibile: {e}"])
-        return
+        return None
     for group, project in plan_data.get("projects", {}).items():
         push(gatus, token, group, CONTAINERS, container_problems(containers, project))
+    return containers
+
+
+# --- email di monitoring-sync (aggiornamenti, Gatus fermo) ------------------------------------------------------------
+
+def send_mail(to: list[str], subject: str, body: str) -> None:
+    """Email con il server di posta di Authelia (SMTP_* del .env): 465 TLS implicito, altrimenti STARTTLS, salvo
+    SMTP_TLS=false (relay nella rete locale, come per Authelia)."""
+    env = os.environ
+    port = int(env.get("SMTP_PORT") or 587)
+    message = EmailMessage()
+    message["From"] = formataddr((env.get("EDGE_NAME") or "Homelab", env["SMTP_FROM"]))
+    message["To"] = ", ".join(to)
+    message["Subject"] = subject
+    message.set_content(body)
+    context = ssl.create_default_context()
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(env["SMTP_HOST"], port, timeout=30, context=context)
+    else:
+        smtp = smtplib.SMTP(env["SMTP_HOST"], port, timeout=30)
+    with smtp:
+        if port != 465 and env.get("SMTP_TLS", "true").lower() != "false":
+            smtp.starttls(context=context)
+        if env.get("SMTP_USERNAME"):
+            smtp.login(env["SMTP_USERNAME"], env.get("SMTP_PASSWORD", ""))
+        smtp.send_message(message)
+
+
+def image_changes(containers: list[dict], previous: dict) -> tuple[list[tuple[str, dict, dict]], dict]:
+    """Container con l'etichetta di Watchtower che hanno cambiato immagine dall'ultimo giro, e lo stato nuovo. Un
+    container assente (ricreato proprio adesso) tiene lo stato di prima, così l'aggiornamento si vede al giro dopo."""
+    current = dict(previous)
+    changes = []
+    for c in containers:
+        labels = c.get("Labels") or {}
+        if labels.get(WATCHTOWER_LABEL, "").lower() != "true" or labels.get("com.docker.compose.oneoff") == "True":
+            continue
+        name = (c.get("Names") or ["?"])[0].lstrip("/")
+        info = {"image": c.get("ImageID", ""), "ref": c.get("Image", ""),
+                "version": labels.get("org.opencontainers.image.version", ""),
+                "project": labels.get("com.docker.compose.project", "")}
+        old = previous.get(name)
+        if old and old.get("image") != info["image"]:
+            changes.append((name, old, info))
+        current[name] = info
+    return changes, current
+
+
+def describe(info: dict) -> str:
+    """Versione dell'immagine (etichetta OCI) o, senza, l'inizio del suo identificativo."""
+    return info.get("version") or info.get("image", "").split(":")[-1][:12] or "?"
+
+
+def update_mails(changes: list, plan_data: dict, resolved: dict, edge_name: str,
+                 page: str) -> list[tuple[list[str], str, str, list[str]]]:
+    """Un'email per servizio: destinatari, oggetto, testo e container compresi. Destinatari come per gli avvisi del
+    servizio (admin_group e monitoring-admin); un progetto senza dichiarazione va ai predefiniti."""
+    groups = {project: group for group, project in plan_data.get("projects", {}).items()}
+    names = plan_data.get("names", {})
+    mails: dict[tuple[str, tuple[str, ...]], list] = {}
+    for container, old, new in changes:
+        group = groups.get(new.get("project"))
+        title = names.get(group) or new.get("project") or container
+        to = tuple(resolved.get(group) or resolved["(predefiniti)"])
+        mails.setdefault((title, to), []).append((container, old, new))
+    result = []
+    for (title, to), items in mails.items():
+        lines = [f"Aggiornamento automatico di {title}:", ""]
+        for container, old, new in items:
+            lines.append(f"- {container}: {describe(old)} -> {describe(new)}")
+            if new.get("ref"):
+                lines.append(f"  immagine {new['ref']}")
+        lines += ["", "Se il servizio non riparte bene arriva a parte l'avviso del monitoraggio."
+                  + (f" Stato dei servizi: {page}" if page else "")]
+        result.append((list(to), f"[{edge_name}] {title} aggiornato", "\n".join(lines) + "\n",
+                       [c for c, _, _ in items]))
+    return result
+
+
+def notify_updates(containers: list[dict], plan_data: dict, resolved: dict, mailer=send_mail,
+                   state_path: Path = UPDATES) -> None:
+    """Email sugli aggiornamenti dei servizi. Il primo giro (nessuno stato salvato) registra le immagini e basta; un
+    aggiornamento la cui email non parte resta da segnalare al giro dopo."""
+    try:
+        previous, first = json.loads(state_path.read_text(encoding="utf-8")), False
+    except (FileNotFoundError, ValueError):
+        previous, first = {}, True
+    changes, current = image_changes(containers, previous)
+    state = dict(current)
+    if changes and not first:
+        for name, old, _ in changes:
+            state[name] = old
+        edge_name = os.environ.get("EDGE_NAME") or "Homelab"
+        host = os.environ.get("MONITORING_HOST", "")
+        for to, subject, body, names in update_mails(changes, plan_data, resolved, edge_name,
+                                                     f"https://{host}" if host else ""):
+            try:
+                mailer(to, subject, body)
+            except (smtplib.SMTPException, OSError) as e:
+                print(f"Email sull'aggiornamento non inviata ({subject}): {e}", file=sys.stderr, flush=True)
+                continue
+            for name in names:
+                state[name] = current[name]
+            print(f"Email sull'aggiornamento inviata: {subject} -> {', '.join(to)}", flush=True)
+    write_if_changed(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+class GatusWatch:
+    """Gatus fermo: nessun altro lo controlla, quindi dopo `rounds` giri senza risposta monitoring-sync avvisa da sé
+    gli amministratori del monitoraggio, e di nuovo quando torna."""
+
+    def __init__(self, rounds: int = GATUS_DOWN_ROUNDS, minutes: int = 15, mailer=send_mail):
+        self.rounds, self.minutes, self.mailer = rounds, minutes, mailer
+        self.failures, self.alerted = 0, False
+
+    def step(self, ok: bool, to: list[str], edge_name: str) -> None:
+        if ok:
+            self.failures = 0
+            if self.alerted and self._send(to, f"[{edge_name}] Monitoraggio di nuovo attivo",
+                                           "Gatus risponde di nuovo: i controlli e gli avvisi dei servizi ripartono.\n"):
+                self.alerted = False
+            return
+        self.failures += 1
+        if self.failures >= self.rounds and not self.alerted and to:
+            self.alerted = self._send(to, f"[{edge_name}] Monitoraggio fermo",
+                                      f"Gatus non risponde da almeno {self.minutes} minuti: finché è fermo non parte "
+                                      "nessun avviso sui servizi.\nSul server: docker compose ps gatus; docker compose "
+                                      "logs gatus.\n")
+
+    def _send(self, to: list[str], subject: str, body: str) -> bool:
+        try:
+            self.mailer(to, subject, body)
+            return True
+        except (smtplib.SMTPException, OSError) as e:
+            print(f"Email non inviata ({subject}): {e}", file=sys.stderr, flush=True)
+            return False
 
 
 # --- impostazioni e servizi (solo sul server: usa il kit) ----------------------------------------------------------
@@ -377,7 +528,8 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
                                   " a rinnovarlo da Let's Encrypt (DNS, porta 443, log di Traefik)." + page)
     recipients = {"default": [admin], "groups": {}, "smart": smart,
                   "certificates": {"hosts": hosts, "min_days": min_days},
-                  "projects": {INFRA_GROUP: env.get("COMPOSE_PROJECT_NAME") or "homelab-edge"}}
+                  "projects": {INFRA_GROUP: env.get("COMPOSE_PROJECT_NAME") or "homelab-edge"},
+                  "names": {INFRA_GROUP: "homelab-edge"}}
     checks = [(INFRA_GROUP, name, url) for name, url in INFRA]
     checks += [(INFRA_GROUP, CONTAINERS, f"container del progetto {recipients['projects'][INFRA_GROUP]}"),
                (INFRA_GROUP, DISKS, "dischi di homelab-edge e di Docker")]
@@ -400,6 +552,7 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
         recipients["groups"][sid] = [g for g in (service["admin_group"], admin) if g]
         project = spec.get("compose_project") or sid
         recipients["projects"][sid] = project
+        recipients["names"][sid] = service["name"]
         external += external_endpoint(CONTAINERS, sid, token, False,
                                       f"Container di {service['name']} non sani o in riavvio continuo (backup compresi)."
                                       + page)
@@ -521,28 +674,40 @@ def cmd_sync(args) -> None:
     base = os.environ.get("LLDAP_URL", "http://lldap:17170").rstrip("/")
     fallback = os.environ.get("SMTP_FROM", "")
     insecure = os.environ.get("SMTP_TLS", "true").lower() == "false"
-    heartbeat = os.environ.get("MONITORING_HEARTBEAT_URL", "").strip()
+    edge_name = os.environ.get("EDGE_NAME") or "Homelab"
     gatus = os.environ.get("GATUS_URL", "http://gatus:8080").rstrip("/")
     docker = os.environ.get("DOCKER_API", "http://docker-proxy:2375").rstrip("/")
+    watch = GatusWatch(minutes=max(1, GATUS_DOWN_ROUNDS * (args.every or 300) // 60))
+    resolved = None
     while True:
         try:
-            sync_once(base, fallback, insecure)
+            resolved = sync_once(base, fallback, insecure)
         except (urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
             # lldap fermo o in riavvio: restano i destinatari di prima.
             print(f"Destinatari non aggiornati (restano quelli di prima): {e}", file=sys.stderr, flush=True)
+        plan_data = json.loads(SYNC.read_text(encoding="utf-8"))
+        containers = None
         try:
-            report(gatus, docker, json.loads(SYNC.read_text(encoding="utf-8")))
+            containers = report(gatus, docker, plan_data)
         except (urllib.error.URLError, OSError, ValueError) as e:
-            # Gatus fermo o in riavvio: dopo 20 minuti senza invii avvisa da sé (heartbeat).
+            # Gatus fermo o in riavvio: dopo 20 minuti senza invii avvisa da sé (heartbeat); se è fermo Gatus stesso,
+            # GatusWatch.
             print(f"Stato di container e dischi non inviato a Gatus: {e}", file=sys.stderr, flush=True)
-        if heartbeat:
-            # Battito verso un servizio esterno (es. healthchecks.io) solo se Gatus risponde: se si ferma il server, o
-            # Gatus, il servizio esterno non lo riceve più e avvisa da sé.
+        try:
+            request(f"{gatus}/health")
+            gatus_ok = True
+        except (urllib.error.URLError, OSError, ValueError):
+            gatus_ok = False
+        watch.step(gatus_ok, (resolved or {}).get("(predefiniti)") or ([fallback] if fallback else []), edge_name)
+        if containers is None:
             try:
-                request(f"{gatus}/health")
-                request(heartbeat)
-            except (urllib.error.URLError, OSError, ValueError) as e:
-                print(f"Battito non inviato: {e}", file=sys.stderr, flush=True)
+                with urllib.request.urlopen(f"{docker}/containers/json?all=1", timeout=15) as response:
+                    containers = json.loads(response.read())
+            except (urllib.error.URLError, OSError, ValueError):
+                containers = None
+        # Senza destinatari letti da lldap (fermo dall'avvio) gli aggiornamenti si segnalano al giro dopo.
+        if containers is not None and resolved:
+            notify_updates(containers, plan_data, resolved)
         if not args.every:
             return
         time.sleep(args.every)

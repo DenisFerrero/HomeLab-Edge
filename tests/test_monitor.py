@@ -1,7 +1,12 @@
-"""monitoring/monitor.py: controlli generati, destinatari, container, certificati (senza Gatus, lldap né Docker)."""
+"""monitoring/monitor.py: controlli generati, destinatari, container, certificati, email su aggiornamenti e Gatus
+fermo (senza Gatus, lldap, Docker né server di posta)."""
+import json
+import smtplib
 import ssl
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from helpers import args
 
@@ -28,6 +33,8 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(self.recipients["groups"]["esempio"], ["esempio-admin", "monitoring-admin"])
         self.assertEqual(self.recipients["projects"]["esempio"], "esempio")
         self.assertEqual(self.recipients["projects"]["immich"], "immich")
+        self.assertEqual(self.recipients["names"]["immich"], "Immich (foto)")
+        self.assertEqual(self.recipients["names"]["homelab-edge"], "homelab-edge")
 
     def test_certificates(self):
         self.assertEqual(self.recipients["certificates"], {
@@ -142,6 +149,115 @@ class AlertingTest(unittest.TestCase):
     def test_gatus_key(self):
         self.assertEqual(monitor.gatus_key("homelab-edge", "Spazio su disco"), "homelab-edge_spazio-su-disco")
         self.assertEqual(monitor.gatus_key("immich", "Immich (foto)"), "immich_immich-(foto)")
+
+
+def container(name, project, image, version="", watchtower="true"):
+    labels = {"com.docker.compose.project": project, "com.docker.compose.oneoff": "False"}
+    if watchtower:
+        labels["com.centurylinklabs.watchtower.enable"] = watchtower
+    if version:
+        labels["org.opencontainers.image.version"] = version
+    return {"Names": [f"/{name}"], "Image": f"ghcr.io/x/{name}:1", "ImageID": image, "Labels": labels}
+
+
+class UpdatesTest(unittest.TestCase):
+    plan = {"projects": {"homelab-edge": "homelab-edge", "tp": "travelplanner"},
+            "names": {"homelab-edge": "homelab-edge", "tp": "Travel Planner"}}
+    resolved = {"(predefiniti)": ["admin@x.it"], "tp": ["admin@x.it", "tp@x.it"]}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "updates.json"
+        self.sent = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mailer(self, to, subject, body):
+        self.sent.append((to, subject, body))
+
+    def notify(self, containers, mailer=None):
+        monitor.notify_updates(containers, self.plan, self.resolved, mailer or self.mailer, self.state)
+
+    def test_only_watchtower_containers_and_changed_images(self):
+        previous = {"travelplanner-api-1": {"image": "sha256:old", "version": "1.2.0", "project": "travelplanner"}}
+        changes, current = monitor.image_changes([
+            container("travelplanner-api-1", "travelplanner", "sha256:new", "1.3.0"),
+            container("travelplanner-web-1", "travelplanner", "sha256:web", "1.3.0"),
+            container("travelplanner-db-1", "travelplanner", "sha256:pg", watchtower=""),
+        ], previous)
+        self.assertEqual([(n, o["version"], c["version"]) for n, o, c in changes],
+                         [("travelplanner-api-1", "1.2.0", "1.3.0")])
+        self.assertEqual(set(current), {"travelplanner-api-1", "travelplanner-web-1"})
+        # Un container assente (ricreato in questo momento) tiene lo stato di prima.
+        _, current = monitor.image_changes([], previous)
+        self.assertEqual(current, previous)
+
+    def test_first_round_records_without_mail(self):
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a", "1.2.0")])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["travelplanner-api-1"]["image"], "sha256:a")
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a", "1.2.0")])
+        self.assertEqual(self.sent, [])
+
+    def test_mail_per_service_with_service_recipients(self):
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a", "1.2.0"),
+                     container("travelplanner-web-1", "travelplanner", "sha256:b", "1.2.0"),
+                     container("altro-app-1", "altro", "sha256:c")])
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a2", "1.3.0"),
+                     container("travelplanner-web-1", "travelplanner", "sha256:b2", "1.3.0"),
+                     container("altro-app-1", "altro", "sha256:c2")])
+        by_subject = {subject: (to, body) for to, subject, body in self.sent}
+        to, body = by_subject["[Homelab] Travel Planner aggiornato"]
+        self.assertEqual(to, ["admin@x.it", "tp@x.it"])
+        self.assertIn("- travelplanner-api-1: 1.2.0 -> 1.3.0", body)
+        self.assertIn("- travelplanner-web-1: 1.2.0 -> 1.3.0", body)
+        # Progetto senza dichiarazione: ai predefiniti, senza versione l'inizio dell'identificativo.
+        to, body = by_subject["[Homelab] altro aggiornato"]
+        self.assertEqual(to, ["admin@x.it"])
+        self.assertIn("- altro-app-1: c -> c2", body)
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a2", "1.3.0")])
+        self.assertEqual(len(self.sent), 2)
+
+    def test_failed_mail_retried(self):
+        self.notify([container("travelplanner-api-1", "travelplanner", "sha256:a", "1.2.0")])
+
+        def failing(to, subject, body):
+            raise smtplib.SMTPServerDisconnected("posta irraggiungibile")
+        new = [container("travelplanner-api-1", "travelplanner", "sha256:a2", "1.3.0")]
+        self.notify(new, failing)
+        self.notify(new)
+        self.assertEqual(len(self.sent), 1)
+        self.notify(new)
+        self.assertEqual(len(self.sent), 1)
+
+
+class GatusWatchTest(unittest.TestCase):
+    def test_alert_after_rounds_and_back(self):
+        sent = []
+        watch = monitor.GatusWatch(rounds=3, minutes=15, mailer=lambda to, subject, body: sent.append(subject))
+        for _ in range(2):
+            watch.step(False, ["a@x.it"], "Casa")
+        self.assertEqual(sent, [])
+        for _ in range(3):
+            watch.step(False, ["a@x.it"], "Casa")
+        self.assertEqual(sent, ["[Casa] Monitoraggio fermo"])
+        watch.step(True, ["a@x.it"], "Casa")
+        watch.step(True, ["a@x.it"], "Casa")
+        self.assertEqual(sent, ["[Casa] Monitoraggio fermo", "[Casa] Monitoraggio di nuovo attivo"])
+
+    def test_retry_when_mail_fails(self):
+        calls = []
+
+        def mailer(to, subject, body):
+            calls.append(subject)
+            if len(calls) == 1:
+                raise OSError("rete")
+        watch = monitor.GatusWatch(rounds=1, mailer=mailer)
+        watch.step(False, ["a@x.it"], "Casa")
+        watch.step(False, ["a@x.it"], "Casa")
+        self.assertEqual(calls, ["[Casa] Monitoraggio fermo"] * 2)
+        self.assertTrue(watch.alerted)
 
 
 if __name__ == "__main__":
