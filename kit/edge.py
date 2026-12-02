@@ -36,8 +36,21 @@ from pathlib import Path
 
 # Versione di homelab-edge, scritta nella configurazione generata.
 KIT_VERSION = "2.0.0"
-AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
+
+
+def compose_image(name: str, compose: Path = KIT_DIR / "compose.edge.yml") -> str:
+    """Immagine (con la versione) di un servizio del compose del kit: un solo posto per la versione, che Dependabot
+    aggiorna (.github/dependabot.yml)."""
+    for line in compose.read_text(encoding="utf-8").splitlines():
+        value = line.strip().removeprefix("image:").strip()
+        if line.strip().startswith("image:") and value.split(":")[0] == name:
+            return value
+    raise SystemExit(f"Immagine {name} non trovata in {compose}")
+
+
+# Immagine di Authelia per generare chiavi, certificati e hash: la stessa del servizio in compose.edge.yml.
+AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE") or compose_image("authelia/authelia")
 
 # Valori fissi dell'ambiente di sviluppo.
 DEV = {

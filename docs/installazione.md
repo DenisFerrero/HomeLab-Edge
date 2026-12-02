@@ -88,7 +88,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
 | `MONITORING_CERT_MIN_DAYS` | giorni prima della scadenza di un certificato per l'avviso, 14 ([Monitoraggio](monitoraggio.md#certificati)) |
 | `MONITORING_SMART` | `true` per gli avvisi sulla salute dei dischi ([Preparazione del server](server.md#salute-dei-dischi-smart)) |
-| `OFFSITE_*` | copia dei backup fuori dal server ([Copia dei backup fuori dal server](backup-offsite.md)) |
+| `OFFSITE_*` | copia dei backup fuori dal server, `OFFSITE_PRUNE=false` con una destinazione in sola aggiunta ([Copia dei backup fuori dal server](backup-offsite.md#copia-non-cancellabile-dal-server)) |
 | `EDGE_ACCESS_LOG`, `CROWDSEC_BOUNCER_KEY`, `CROWDSEC_API_PORT` | registro degli accessi di Traefik e chiave del firewall bouncer ([CrowdSec](crowdsec.md)) |
 
 Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
@@ -111,5 +111,6 @@ docker compose pull && docker compose up -d
 
 Per una nuova versione del database vedi [Database condiviso](database.md#aggiornare-limmagine).
 
-Le versioni delle immagini sono fisse in `kit/compose.edge.yml` (e quella di Authelia in `kit/edge.py`, usata per
-generare chiavi e hash): si cambiano insieme.
+Le versioni delle immagini sono fisse nei compose (`kit/compose.edge.yml` e gli altri); `kit/edge.py` usa per chiavi
+e hash la stessa versione di Authelia, letta da `kit/compose.edge.yml`. Quando ne esce una nuova arriva una pull
+request di Dependabot ([Aggiornamenti](aggiornamenti.md#versioni-nuove)).

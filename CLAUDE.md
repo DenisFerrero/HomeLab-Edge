@@ -10,7 +10,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   anche in sviluppo (`kit/dev.sh`, clonato accanto al progetto). `KIT_VERSION` in `edge.py` è la versione di
   homelab-edge, scritta in testa alla configurazione generata.
 - `kit/edge.py`: un file, solo libreria standard (Python 3.11+); chiavi, certificati e hash li fa l'immagine di
-  Authelia. Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
+  Authelia, con la versione letta da `kit/compose.edge.yml` (un solo posto, aggiornato da Dependabot:
+  `.github/dependabot.yml`, immagini e azioni ogni lunedì, database a parte). Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
 - Rete `edge` creata da `kit/compose.edge.yml` (nome fisso, esterna per i progetti); nessun profilo per i servizi
   di base, profili solo per le parti facoltative (`offsite`).
 - Dichiarazioni dei servizi: `services.toml` e `services.d/` (`include`); quelle dei progetti stanno nei loro

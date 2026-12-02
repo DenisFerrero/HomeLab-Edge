@@ -172,6 +172,18 @@ def fake_docker(*command: str, keys: Path | None = None) -> str:
     return "Digest: $pbkdf2-sha512$finto\n"
 
 
+class ImagesTest(unittest.TestCase):
+    def test_authelia_image_from_compose(self):
+        self.assertTrue(edge.AUTHELIA_IMAGE.startswith("authelia/authelia:"))
+        self.assertEqual(edge.AUTHELIA_IMAGE, edge.compose_image("authelia/authelia"))
+
+    def test_same_versions_in_development(self):
+        # Dependabot aggiorna i due compose del kit insieme: sviluppo e produzione con le stesse versioni.
+        dev = edge.KIT_DIR / "compose.edge.dev.yml"
+        for name in ("authelia/authelia", "lldap/lldap"):
+            self.assertEqual(edge.compose_image(name), edge.compose_image(name, dev))
+
+
 class BuildConfigTest(unittest.TestCase):
     def build(self, dev: bool, **env_extra) -> dict:
         env = {**edge.settings(args(dev=dev)), **env_extra}
