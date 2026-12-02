@@ -7,7 +7,6 @@
 #
 # Immagine timescaledb-ha (Ubuntu, amd64 e arm64): PostgreSQL 17 con TimescaleDB (car-tracking), PostGIS (Travel
 # Planner) e le versioni precedenti di TimescaleDB, per ripristinare i dump fatti con un'immagine più vecchia.
-# Nei progetti in modalità standalone il database resta il loro.
 
 services:
   database:

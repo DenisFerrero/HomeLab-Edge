@@ -15,16 +15,18 @@ Ci sono due modi di proteggere un servizio:
 
 ## 1. Dichiarazione
 
-La dichiarazione sta nel repository del progetto (es. `infra/edge/service.toml`), così la usano allo stesso modo
-homelab-edge e il profilo standalone del progetto ([Modalità standalone](standalone.md)). In homelab-edge la si
-aggiunge a `include` in `services.toml`, con il percorso relativo:
+La dichiarazione sta nel repository del progetto (es. `infra/edge/service.toml`), così cambia insieme al progetto.
+In homelab-edge la si aggiunge a `optional_include` in `services.toml`, con il percorso relativo:
 
 ```toml
-include = [
-  "services.d/immich.toml",
+optional_include = [
   "../Travel-planner/infra/edge/service.toml",
 ]
 ```
+
+`optional_include` invece di `include` perché sul PC di sviluppo può esserci solo qualcuno dei progetti: un file che
+manca si salta con un avviso ("Non trovato, saltato"). Sul server ci sono tutti; se l'avviso compare lì, il percorso
+è sbagliato.
 
 Il percorso dipende dal nome della cartella del repository accanto a homelab-edge (sul server Linux anche
 maiuscole e minuscole contano). In alternativa si elenca in `EDGE_SERVICES` nel `.env` (file separati da virgola). Per un servizio senza
@@ -87,8 +89,7 @@ Authelia accetta solo chi è nel gruppo (`grafana`) con la verifica richiesta (`
 
 ## 2. Etichette di Traefik
 
-Il servizio si collega alla rete esterna `edge` (in standalone la crea il kit del progetto) e dichiara il suo
-indirizzo:
+Il servizio si collega alla rete esterna `edge` (la crea homelab-edge) e dichiara il suo indirizzo:
 
 ```yaml
 services:

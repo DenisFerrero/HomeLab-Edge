@@ -34,7 +34,7 @@ done
 
 echo "== Compose"
 docker compose --profile '*' config -q
-docker compose -f docker-compose.dev.yml --profile standalone config -q
+docker compose -f docker-compose.dev.yml config -q
 
 echo "== Database condiviso"
 "$python" database/database.py sql > /dev/null

@@ -58,7 +58,7 @@ health = ["tcp://mio-servizio-1:5000"]                    # deve accettare la co
 ```
 
 Meglio un indirizzo che controlla anche quello che serve al servizio (il database, come `/healthz` di car-tracking e
-`/health` di Travel Planner) e non solo che il processo sia vivo. Il kit dei progetti in standalone ignora il campo.
+`/health` di Travel Planner) e non solo che il processo sia vivo.
 
 ## Container e dischi
 

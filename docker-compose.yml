@@ -2,15 +2,14 @@
 # con utenti e gruppi in lldap). Ogni servizio ha il suo compose, si collega alla rete "edge" (esterna) e dichiara con
 # le etichette di Traefik i suoi indirizzi: docs/aggiungere-un-servizio.md.
 #
-# Tutto sta in kit/, la stessa cartella che i progetti copiano per la modalità standalone (docs/standalone.md).
-# In più il database PostgreSQL condiviso dai servizi (database/, docs/database.md), un solo Watchtower per gli
-# aggiornamenti dei loro container (updates/, docs/aggiornamenti.md) e il monitoraggio con gli avvisi agli
-# amministratori (monitoring/, docs/monitoraggio.md), la copia dei backup fuori dal server (offsite/,
-# docs/backup-offsite.md) e CrowdSec contro gli attacchi (security/, docs/crowdsec.md), che i progetti non copiano: in
-# standalone hanno i loro database e Watchtower.
+# Ingresso e accesso in kit/; in più il database PostgreSQL condiviso dai servizi (database/, docs/database.md), un
+# solo Watchtower per gli aggiornamenti dei loro container (updates/, docs/aggiornamenti.md), il monitoraggio con gli
+# avvisi agli amministratori (monitoring/, docs/monitoraggio.md), la copia dei backup fuori dal server (offsite/,
+# docs/backup-offsite.md) e CrowdSec contro gli attacchi (security/, docs/crowdsec.md). I progetti usano tutto da
+# qui: nei loro compose restano solo i loro servizi.
 # Preparazione: cp .env.example .env, compilarlo, poi kit/setup.sh, python3 database/database.py setup e
-# python3 monitoring/monitor.py setup. Avvio: docker compose up -d (il .env attiva il profilo "standalone" con
-# COMPOSE_PROFILES).
+# python3 monitoring/monitor.py setup. Avvio: docker compose up -d (la copia fuori dal server con il profilo
+# "offsite" in COMPOSE_PROFILES).
 name: homelab-edge
 
 include:

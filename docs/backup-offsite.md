@@ -23,8 +23,6 @@ Il campo `backup` di una dichiarazione ([Aggiungere un servizio](aggiungere-un-s
 relativi al file della dichiarazione o assoluti, tutti dentro `OFFSITE_ROOT` (predefinito la cartella che contiene
 homelab-edge e i repository, es. `/srv`), l'unica cartella montata, in sola lettura, nel container.
 
-Dietro homelab-edge il profilo `offsite` di car-tracking non serve: i suoi dump li copia questo job.
-
 ## Scegliere la destinazione
 
 | Destinazione | Spazio | Note |
@@ -43,7 +41,7 @@ altrove.
    repository nella destinazione e avvia `offsite`.
 3. **Copiare la password** (`offsite/data/secrets/restic_password`) in un password manager o su carta, fuori dal
    server. Senza, la copia non si legge più: e il server potrebbe essere proprio quello perso.
-4. Aggiungere `offsite` a `COMPOSE_PROFILES` nel `.env`: `COMPOSE_PROFILES=standalone,offsite`.
+4. Aggiungere `offsite` a `COMPOSE_PROFILES` nel `.env`: `COMPOSE_PROFILES=offsite`.
 5. Una prima copia subito: `docker compose run --rm offsite now`.
 
 `offsite.py show` mostra destinazione e cartelle senza toccare niente; `setup` si rilancia dopo aver aggiunto un

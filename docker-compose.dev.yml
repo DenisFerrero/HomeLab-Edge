@@ -1,5 +1,5 @@
 # homelab-edge in sviluppo: Authelia, lldap e Mailpit sul PC. Si prepara e si avvia con kit/dev.sh; per fermarlo:
-#   docker compose -f docker-compose.dev.yml --profile standalone stop
+#   docker compose -f docker-compose.dev.yml stop
 # Vedi docs/sviluppo.md.
 name: homelab-edge-dev
 

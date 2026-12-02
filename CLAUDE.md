@@ -5,31 +5,34 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 
 ## Struttura
 
-- `kit/` è **copiato nei progetti** (modalità standalone): niente riferimenti a file fuori da `kit/`, percorsi
-  relativi alla cartella del kit, versione nell'intestazione di ogni file (`KIT_VERSION` in `edge.py`) da alzare
-  quando cambia qualcosa che i progetti devono ricopiare.
+- `kit/` (Traefik, Authelia, lldap, backup, `dev.sh`) vive **solo qui**: dalla 2.0 non si copia più nei progetti e
+  non c'è la modalità standalone. I progetti hanno solo la loro dichiarazione (`service.toml`) e usano homelab-edge
+  anche in sviluppo (`kit/dev.sh`, clonato accanto al progetto). `KIT_VERSION` in `edge.py` è la versione di
+  homelab-edge, alzata quando cambia qualcosa che i progetti devono seguire (percorsi dei segreti, reti, gruppi).
 - `kit/edge.py`: un file, solo libreria standard (Python 3.11+); chiavi, certificati e hash li fa l'immagine di
   Authelia. Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
-- Servizi del kit nel profilo `standalone`; rete `edge` con `external: ${EDGE_EXTERNAL:-false}`.
-- Dichiarazioni dei servizi: `services.toml` (con `include`) e `services.d/`; quelle dei progetti stanno nei loro
-  repository.
+- Rete `edge` creata da `kit/compose.edge.yml` (nome fisso, esterna per i progetti); nessun profilo per i servizi
+  di base, profili solo per le parti facoltative (`offsite`).
+- Dichiarazioni dei servizi: `services.toml` e `services.d/` (`include`); quelle dei progetti stanno nei loro
+  repository e si leggono con `optional_include` (un file che manca si salta con un avviso: in sviluppo e nella CI
+  non tutti i progetti sono clonati).
 - Variabili del kit con prefisso `EDGE_` quando possono scontrarsi con quelle di un progetto.
-- `database/` (non nel kit, i progetti in standalone hanno il loro database): PostgreSQL condiviso
-  (`timescaledb-ha`), `database.py` crea da `databases.toml` database, account dedicati (mai superutente, `CONNECT`
-  tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine standalone di car-tracking.
-- `updates/` (non nel kit): un solo Watchtower per i servizi dietro homelab-edge, solo container con l'etichetta
-  `com.centurylinklabs.watchtower.enable=true`; i progetti tengono il loro Watchtower solo in standalone.
+- `database/`: PostgreSQL condiviso (`timescaledb-ha`), l'unico in produzione (i progetti ne hanno uno solo in
+  sviluppo e nei test); `database.py` crea da `databases.toml` database, account dedicati (mai superutente,
+  `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine di sviluppo di car-tracking.
+- `updates/`: l'unico Watchtower del server, solo container con l'etichetta `com.centurylinklabs.watchtower.enable=true`;
+  i progetti non ne hanno uno loro.
 - Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, `INFO=1`, rete
   interna `docker-api`): Traefik, `monitoring-sync` e CrowdSec passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
   e cancellare container.
-- `offsite/` (non nel kit): un solo restic per la copia fuori dal server dei backup di tutto il server (profilo
+- `offsite/`: un solo restic per la copia fuori dal server dei backup di tutto il server (profilo
   `offsite`). Cartelle dal campo `backup` delle dichiarazioni, dentro
   `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths` e genera la password.
-- `security/` (non nel kit): CrowdSec legge i log di Traefik (`EDGE_ACCESS_LOG=true`) e Authelia da `docker-proxy`;
+- `security/`: CrowdSec legge i log di Traefik (`EDGE_ACCESS_LOG=true`) e Authelia da `docker-proxy`;
   il firewall bouncer è sul server (non in un container), API locale solo su `127.0.0.1`.
 - `monitoring/smart.py` gira sul server (timer di systemd, root) e scrive `monitoring/data/smart.json`, che
   `monitoring-sync` invia a Gatus con `MONITORING_SMART=true`.
-- `monitoring/` (non nel kit): Gatus. `monitor.py setup` genera i controlli dal campo `health` delle dichiarazioni
+- `monitoring/`: Gatus. `monitor.py setup` genera i controlli dal campo `health` delle dichiarazioni
   (usa `kit/edge.py` per leggerle) e crea l'account lldap `monitoring-reader` (`lldap_strict_readonly`, mai uno con
   permessi di scrittura); `monitor.py sync` (container `monitoring-sync`, senza kit) riscrive i destinatari dai
   gruppi `admin_group` + `monitoring-admin` e invia a Gatus (endpoint esterni) stato dei container per progetto
@@ -43,19 +46,19 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 python -m unittest discover -s tests -t tests   # test (solo libreria standard), anche nella CI (check.yml)
 bash tests/config-check.sh   # configurazioni generate, compose, script: SOLO su una copia del repository (scrive .env
                              # e kit/data); la CI lo lancia con le dichiarazioni di tests/fixtures
-python kit/edge.py config --dev && docker compose -f docker-compose.dev.yml --profile standalone config -q
+python kit/edge.py config --dev && docker compose -f docker-compose.dev.yml config -q
 python offsite/offsite.py show       # cartelle copiate fuori dal server
 pip install -r docs/requirements.txt && mkdocs build --strict    # sito della documentazione (GitHub Pages)
 python database/database.py sql     # istruzioni del database condiviso (setup le esegue)
 python monitoring/monitor.py show    # controlli del monitoraggio e gruppi dei destinatari
-kit/dev.sh            # poi: docker compose -f docker-compose.dev.yml --profile standalone exec authelia \
+kit/dev.sh            # poi: docker compose -f docker-compose.dev.yml exec authelia \
                       #   authelia validate-config --config /config/configuration.yml
 ```
 
 CI in `.github/workflows/check.yml`: test su Python 3.11 (minimo dichiarato) e 3.13, `tests/config-check.sh`,
 shellcheck. Una funzione nuova negli script Python va coperta in `tests/` (Docker, lldap, Gatus finti: vedi
 `fake_docker` e `fetch` di `cert_problems`). Le prove con i servizi veri (accesso di Travel Planner, passkey,
-forward-auth, passaggio da standalone) sono descritte nei commit.
+forward-auth, migrazione dei progetti) sono descritte nei commit.
 
 ## Convenzioni
 

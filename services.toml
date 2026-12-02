@@ -2,13 +2,16 @@
 # di accesso, dati extra nei token) e crea i gruppi in lldap. Dopo una modifica: kit/setup.sh (produzione) o
 # kit/dev.sh (sviluppo). Guida: docs/aggiungere-un-servizio.md.
 #
-# Ogni progetto tiene la dichiarazione del suo servizio in un file del proprio repository (la stessa che usa il suo
-# profilo standalone): qui la si include con il percorso relativo a questo file, oppure si elenca in EDGE_SERVICES
-# nel .env. In services.d/ stanno i servizi senza un repository proprio (Immich). I repository stanno accanto a
-# questo (es. Projects/Travel-planner): il nome della cartella conta, sul server come qui.
-include = [
+# Ogni progetto tiene la dichiarazione del suo servizio in un file del proprio repository: qui la si include con il
+# percorso relativo a questo file, oppure si elenca in EDGE_SERVICES nel .env. I repository stanno accanto a questo
+# (es. Projects/Travel-planner): il nome della cartella conta, sul server come qui. Sono in optional_include perché
+# sul PC di sviluppo può essercene uno solo: un file che manca si salta con un avviso (sul server ci sono tutti).
+# In services.d/ stanno i servizi senza un repository proprio (Immich) e il monitoraggio.
+optional_include = [
   "../Travel-planner/infra/edge/service.toml",
   "../car-tracking/workspace/car-tracking/edge/service.toml",
+]
+include = [
   "services.d/immich.toml",
   "services.d/monitoring.toml",
 ]
@@ -29,15 +32,15 @@ include = [
 #   health         indirizzi che il monitoraggio controlla ogni minuto (monitoring/, docs/monitoraggio.md), dalla
 #                  rete edge con il nome del container: "http://<container>:<porta>/<percorso>" (deve rispondere 200)
 #                  o "tcp://<container>:<porta>" (deve accettare la connessione). Se smette di rispondere scrive ai
-#                  membri di admin_group e di monitoring-admin. Il kit dei progetti in standalone lo ignora.
+#                  membri di admin_group e di monitoring-admin.
 #   compose_project  progetto compose dei container del servizio (predefinito: l'id): con health, il monitoraggio
 #                  avvisa anche quando uno di questi container è non sano (healthcheck, es. backup vecchio) o si
 #                  riavvia di continuo.
 #   backup         cartelle dei backup del servizio da copiare fuori dal server (offsite/, docs/backup-offsite.md):
-#                  relative a questo file o assolute, dentro OFFSITE_ROOT. Il kit dei progetti in standalone lo ignora.
+#                  relative a questo file o assolute, dentro OFFSITE_ROOT.
 #
-# Nei valori {VARIABILE} si sostituisce con il valore del .env (es. {TRAVEL_PLANNER_HOST}): usare nomi del tipo
-# <SERVIZIO>_HOST, da definire sia qui sia nel .env del profilo standalone del progetto.
+# Nei valori {VARIABILE} si sostituisce con il valore del .env di homelab-edge (es. {TRAVEL_PLANNER_HOST}): usare nomi
+# del tipo <SERVIZIO>_HOST.
 
 # Esempio di servizio senza accesso proprio (es. una dashboard): Traefik chiede ad Authelia a ogni richiesta.
 # [services.grafana]

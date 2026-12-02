@@ -1,4 +1,6 @@
 """kit/edge.py: impostazioni, dichiarazioni dei servizi, configurazione di Authelia (senza Docker: chiavi e hash finti)."""
+import io
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,12 +122,35 @@ class ServicesTest(unittest.TestCase):
                 edge.read_services(Path(tmp) / "c.toml", {})
             self.assertIn("manca.toml", str(caught.exception))
 
+    def test_optional_include(self):
+        """Un file di optional_include che manca si salta con un avviso; se c'è si legge come include."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp), "progetto.toml", '[services.uno]\nredirect_uris = ["https://a"]\n')
+            path = write(Path(tmp), "services.toml", 'optional_include = ["progetto.toml", "../manca/service.toml"]\n')
+            found = {}
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                edge.read_services(path, found)
+        self.assertEqual(set(found), {"uno"})
+        self.assertIn("Non trovato, saltato", err.getvalue())
+        self.assertIn("service.toml", err.getvalue())
+
     def test_all_groups(self):
         services = edge.load_services(args(), edge.settings(args()))
         groups = edge.all_groups(services, {"USERS_ADMIN_GROUP": "lldap_admin"})
         self.assertEqual(groups[-1], "lldap_admin")
         self.assertIn("monitoring-admin", groups)
         self.assertEqual(len(groups), len(set(groups)))
+
+    def test_all_groups_users(self):
+        """--users: solo i gruppi di accesso (per bea in sviluppo), senza amministratori né lldap_admin."""
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            edge.cmd_all_groups(args(users=True))
+        self.assertEqual(sorted(out.getvalue().strip().split(",")), ["esempio", "immich", "monitoring"])
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            edge.cmd_all_groups(args(users=False))
+        groups = out.getvalue().strip().split(",")
+        self.assertIn("esempio-admin", groups)
+        self.assertEqual(groups[-1], "lldap_admin")
 
 
 class YamlTest(unittest.TestCase):
@@ -195,6 +220,18 @@ class FilesTest(unittest.TestCase):
         for path in [ROOT / "services.toml", *sorted((ROOT / "services.d").glob("*.toml")), FIXTURES / "services.toml"]:
             with self.subTest(path=path.name):
                 tomllib.loads(path.read_text(encoding="utf-8"))
+
+    def test_real_services_without_projects(self):
+        """services.toml del repository si legge anche senza i progetti clonati accanto (come nella CI)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "homelab-edge"
+            shutil.copytree(ROOT / "services.d", repo / "services.d")
+            shutil.copy(ROOT / "services.toml", repo)
+            found = {}
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                edge.read_services(repo / "services.toml", found)
+        self.assertEqual(set(found), {"immich", "monitoring"})
+        self.assertEqual(err.getvalue().count("Non trovato, saltato"), 2)
 
 
 if __name__ == "__main__":
