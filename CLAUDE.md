@@ -40,6 +40,9 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 ## Verifiche
 
 ```bash
+python -m unittest discover -s tests -t tests   # test (solo libreria standard), anche nella CI (check.yml)
+bash tests/config-check.sh   # configurazioni generate, compose, script: SOLO su una copia del repository (scrive .env
+                             # e kit/data); la CI lo lancia con le dichiarazioni di tests/fixtures
 python kit/edge.py config --dev && docker compose -f docker-compose.dev.yml --profile standalone config -q
 python offsite/offsite.py show       # cartelle copiate fuori dal server
 pip install -r docs/requirements.txt && mkdocs build --strict    # sito della documentazione (GitHub Pages)
@@ -49,8 +52,10 @@ kit/dev.sh            # poi: docker compose -f docker-compose.dev.yml --profile 
                       #   authelia validate-config --config /config/configuration.yml
 ```
 
-Non ci sono test automatici: le prove fatte (accesso reale di Travel Planner, passkey, forward-auth, passaggio da
-standalone) sono descritte nei commit.
+CI in `.github/workflows/check.yml`: test su Python 3.11 (minimo dichiarato) e 3.13, `tests/config-check.sh`,
+shellcheck. Una funzione nuova negli script Python va coperta in `tests/` (Docker, lldap, Gatus finti: vedi
+`fake_docker` e `fetch` di `cert_problems`). Le prove con i servizi veri (accesso di Travel Planner, passkey,
+forward-auth, passaggio da standalone) sono descritte nei commit.
 
 ## Convenzioni
 

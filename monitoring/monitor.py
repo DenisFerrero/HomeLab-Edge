@@ -287,7 +287,7 @@ def cert_problems(hosts: list[str], min_days: int, fetch=peer_certificate, now: 
                 problems.append(f"{host}: certificato non valido ({e.verify_message})")
             continue
         except ssl.SSLError as e:
-            problems.append(f"{host}: Traefik non presenta un certificato ({e.reason or e})")
+            problems.append(f"{host}: Traefik non presenta un certificato ({getattr(e, 'reason', None) or e})")
             continue
         except OSError as e:
             problems.append(f"{host}: Traefik non raggiungibile ({e})")
