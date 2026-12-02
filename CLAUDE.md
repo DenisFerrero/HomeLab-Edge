@@ -10,7 +10,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   anche in sviluppo (`kit/dev.sh`, clonato accanto al progetto). `KIT_VERSION` in `edge.py` è la versione di
   homelab-edge, scritta in testa alla configurazione generata.
 - `kit/edge.py`: un file, solo libreria standard (Python 3.11+); chiavi, certificati e hash li fa l'immagine di
-  Authelia. Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
+  Authelia, con la versione letta da `kit/compose.edge.yml` (un solo posto, aggiornato da Dependabot:
+  `.github/dependabot.yml`, immagini e azioni ogni lunedì, database a parte). Configurazione generata in `kit/data/{prod,dev}/authelia/configuration.yml`, mai a mano.
 - Rete `edge` creata da `kit/compose.edge.yml` (nome fisso, esterna per i progetti); nessun profilo per i servizi
   di base, profili solo per le parti facoltative (`offsite`).
 - Dichiarazioni dei servizi: `services.toml` e `services.d/` (`include`); quelle dei progetti stanno nei loro
@@ -28,7 +29,14 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   `offsite`). Cartelle dal campo `backup` delle dichiarazioni, dentro
   `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths` e genera la password.
 - `security/`: CrowdSec legge i log di Traefik (`EDGE_ACCESS_LOG=true`) e Authelia da `docker-proxy`;
-  il firewall bouncer è sul server (non in un container), API locale solo su `127.0.0.1`.
+  il firewall bouncer è sul server (non in un container), API locale solo su `127.0.0.1`. Filtro AppSec: plugin di
+  Traefik `crowdsec-bouncer-traefik-plugin` (versione e sha256 in `edge.py`, scaricato da `edge.py config` in
+  `kit/data/prod/plugins-local`, mai nel repository), middleware `crowdsec@file` sull'ingresso `websecure`, rete
+  interna `appsec`, chiave `crowdsec_appsec_key` (bouncer `traefik`); se CrowdSec non risponde le richieste passano.
+  Regole spente in `security/appsec-configs/eccezioni.yaml`.
+- Container irrobustiti (`docs/server.md#container-irrobustiti`): `no-new-privileges`, `cap_drop: ALL`, `read_only`
+  dove si può. Una capacità o una cartella scrivibile in più va motivata nel commento del compose. Traefik pubblica
+  80 e 443 solo su IPv4 (su IPv6 il proxy di Docker nasconderebbe l'indirizzo vero a CrowdSec e ad `ADMIN_NETWORKS`).
 - `monitoring/smart.py` gira sul server (timer di systemd, root) e scrive `monitoring/data/smart.json`, che
   `monitoring-sync` invia a Gatus con `MONITORING_SMART=true`.
 - `monitoring/`: Gatus. `monitor.py setup` genera i controlli dal campo `health` delle dichiarazioni

@@ -1,0 +1,11 @@
+# Filtro AppSec (WAF) di CrowdSec: Traefik, con il plugin crowdsec@file (kit/traefik-dynamic.yml), gli manda ogni
+# richiesta HTTPS sulla porta 7422 della rete appsec. Regole: appsec-default (vulnerabilità note e attacchi generici,
+# collezioni appsec-virtual-patching e appsec-generic-rules in security/compose.yml).
+source: appsec
+listen_addr: 0.0.0.0:7422
+appsec_configs:
+  - crowdsecurity/appsec-default
+  # Regole spente (security/appsec-configs/eccezioni.yaml).
+  - homelab/eccezioni
+labels:
+  type: appsec

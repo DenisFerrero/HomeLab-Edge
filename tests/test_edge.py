@@ -1,6 +1,8 @@
 """kit/edge.py: impostazioni, dichiarazioni dei servizi, configurazione di Authelia (senza Docker: chiavi e hash finti)."""
+import hashlib
 import io
 import shutil
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -172,6 +174,18 @@ def fake_docker(*command: str, keys: Path | None = None) -> str:
     return "Digest: $pbkdf2-sha512$finto\n"
 
 
+class ImagesTest(unittest.TestCase):
+    def test_authelia_image_from_compose(self):
+        self.assertTrue(edge.AUTHELIA_IMAGE.startswith("authelia/authelia:"))
+        self.assertEqual(edge.AUTHELIA_IMAGE, edge.compose_image("authelia/authelia"))
+
+    def test_same_versions_in_development(self):
+        # Dependabot aggiorna i due compose del kit insieme: sviluppo e produzione con le stesse versioni.
+        dev = edge.KIT_DIR / "compose.edge.dev.yml"
+        for name in ("authelia/authelia", "lldap/lldap"):
+            self.assertEqual(edge.compose_image(name), edge.compose_image(name, dev))
+
+
 class BuildConfigTest(unittest.TestCase):
     def build(self, dev: bool, **env_extra) -> dict:
         env = {**edge.settings(args(dev=dev)), **env_extra}
@@ -195,12 +209,15 @@ class BuildConfigTest(unittest.TestCase):
         self.assertIn("immich", clients["immich"]["scopes"])
         self.assertIn("immich_role", config["definitions"]["user_attributes"])
         self.assertFalse(config["totp"]["disable"])
+        self.assertEqual(config["password_policy"], {"zxcvbn": {"enabled": True, "min_score": 3}})
         self.assertFalse(config["webauthn"]["disable"])
+        self.assertTrue(config["server"]["disable_healthcheck"])
         self.assertTrue(self.build(False, TOTP_ENABLED="false")["totp"]["disable"])
 
     def test_development(self):
         config = self.build(True)
         self.assertEqual(config["server"]["tls"]["certificate"], "/secrets/tls.crt")
+        self.assertNotIn("disable_healthcheck", config["server"])
         self.assertEqual(config["notifier"]["smtp"]["address"], "smtp://edge-mailpit:1025")
         self.assertEqual(config["session"]["cookies"][0]["domain"], "127.0.0.1")
         uris = {c["client_id"]: c["redirect_uris"] for c in config["identity_providers"]["oidc"]["clients"]}
@@ -237,6 +254,74 @@ class FilesTest(unittest.TestCase):
                 edge.read_services(repo / "services.toml", found)
         self.assertEqual(set(found), {"immich", "monitoring"})
         self.assertEqual(err.getvalue().count("Non trovato, saltato"), 2)
+
+
+def plugin_archive(extra: list[tarfile.TarInfo] | None = None, manifest: bool = True) -> bytes:
+    """Archivio come quelli dei tag di GitHub: tutto dentro una cartella principale."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        files = {"plugin-1.0/main.go": b"package main", "plugin-1.0/pkg/a.go": b"package pkg"}
+        if manifest:
+            files["plugin-1.0/.traefik.yml"] = b"displayName: prova"
+        for name, content in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        for info in extra or []:
+            tar.addfile(info, io.BytesIO(b"x") if info.isfile() else None)
+    return buffer.getvalue()
+
+
+class TraefikPluginTest(unittest.TestCase):
+    def test_extract_skips_unsafe_entries(self):
+        evil = tarfile.TarInfo("plugin-1.0/../../fuori.txt")
+        evil.size = 1
+        link = tarfile.TarInfo("plugin-1.0/link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        archive = plugin_archive([evil, link])
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "src" / "plugin"
+            edge.extract_plugin(archive, target, hashlib.sha256(archive).hexdigest())
+            found = sorted(p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file())
+            self.assertEqual(found, [".traefik.yml", "main.go", "pkg/a.go"])
+            self.assertFalse((Path(tmp) / "fuori.txt").exists())
+            self.assertFalse(target.with_name("plugin.tmp").exists())
+
+    def test_wrong_hash_or_manifest_installs_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "plugin"
+            with self.assertRaises(SystemExit):
+                edge.extract_plugin(plugin_archive(), target, "0" * 64)
+            self.assertFalse(target.exists())
+            archive = plugin_archive(manifest=False)
+            with self.assertRaises(SystemExit):
+                edge.extract_plugin(archive, target, hashlib.sha256(archive).hexdigest())
+            self.assertFalse(target.exists())
+
+    def test_download_only_when_version_changes(self):
+        archive = plugin_archive()
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return archive
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(edge, "TRAEFIK_PLUGIN_SHA256", hashlib.sha256(archive).hexdigest()), \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            edge.traefik_plugin(Path(tmp), fetch)
+            edge.traefik_plugin(Path(tmp), fetch)
+            self.assertTrue((Path(tmp) / "plugins-local" / "src" / edge.TRAEFIK_PLUGIN / ".traefik.yml").exists())
+        self.assertEqual(calls, [edge.TRAEFIK_PLUGIN_URL])
+
+    def test_hex_secret(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = edge.hex_secret(Path(tmp), "chiave")
+            self.assertRegex(first, r"^[0-9a-f]{64}$")
+            self.assertEqual(edge.hex_secret(Path(tmp), "chiave"), first)
+            (Path(tmp) / "montata").mkdir()
+            self.assertRegex(edge.hex_secret(Path(tmp), "montata"), r"^[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":
