@@ -8,7 +8,8 @@ car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Dock
 
 - Linux con Docker e il plugin compose (v2.24 o successivo, per `include`), Python 3.11 o successivo.
 - DNS: `AUTH_HOST` (es. `auth.example.com`), `USERS_HOST` (`utenti.example.com`), `MONITORING_HOST`
-  (`stato.example.com`) e gli indirizzi dei servizi puntano al server.
+  (`stato.example.com`) e gli indirizzi dei servizi puntano al server, solo con record A (IPv4, vedi
+  [Preparazione del server](server.md#ipv6)).
 - Porta **443** raggiungibile da Internet (il certificato arriva con la sfida TLS-ALPN). La 80 serve solo a
   rimandare su HTTPS e sul router può restare chiusa.
 - Un server di posta (SMTP): Authelia manda il codice per registrare una passkey o un codice a tempo e quello per
@@ -36,7 +37,8 @@ setup`).
 `kit/setup.sh`:
 
 1. genera i segreti (una volta sola) e la configurazione di Authelia in `kit/data/prod/` da `services.toml` e dal
-   `.env`;
+   `.env`, e scarica il plugin di Traefik per il [filtro AppSec](crowdsec.md#filtro-sulle-richieste-appsec) di
+   CrowdSec (serve Internet; il download si rifà solo quando cambia la versione);
 2. avvia lldap e crea i gruppi dei servizi;
 3. crea il primo amministratore in tutti i gruppi e in `lldap_admin` e chiede la sua password (invio per
    impostarla dopo con "Password dimenticata?", consigliato: solo così Authelia ne controlla la forza, vedi

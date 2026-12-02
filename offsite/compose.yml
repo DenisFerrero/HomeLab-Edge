@@ -11,6 +11,17 @@ services:
     image: restic/restic:0.19.1
     profiles: [offsite]
     restart: unless-stopped
+    # Legge i backup dei servizi, di utenti diversi: solo la capacità di leggere qualsiasi file, non di
+    # scriverlo.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+    read_only: true
+    tmpfs:
+      - /tmp
     entrypoint: ["sh", "/app/offsite.sh"]
     # Nome con cui restic registra le copie (snapshot), sempre lo stesso.
     hostname: homelab

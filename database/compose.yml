@@ -12,6 +12,11 @@ services:
   database:
     image: timescale/timescaledb-ha:pg17.12-ts2.32.2
     restart: unless-stopped
+    # PostgreSQL gira già come utente postgres, senza privilegi da aggiungere.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     # pg_stat_statements: query lente nel registro della piattaforma di car-tracking.
     command: postgres -c shared_preload_libraries=timescaledb,pg_stat_statements
     environment:
