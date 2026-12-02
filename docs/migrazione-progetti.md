@@ -54,7 +54,8 @@ identificativi degli utenti per i servizi passano con l'archivio del backup del 
     docker compose -f infra/docker-compose.yml --profile standalone down    # toglie i container e la rete edge
     ```
 
-    (car-tracking: gli stessi comandi senza `-f infra/docker-compose.yml`, archivio in `edge/backups/`.) `down` non
+    (car-tracking: gli stessi comandi senza `-f infra/docker-compose.yml`, archivio in `edge/backups/`, e
+    `down` con `--profile standalone --profile autoupdate --profile offsite`; guida in `docs/server/install.md`.) `down` non
     tocca i dati (sono cartelle), ma toglie la rete `edge` creata dal progetto: homelab-edge crea la sua. Fare anche
     il backup del database del progetto, che va spostato nel database condiviso.
 
