@@ -1,0 +1,11 @@
+# Dichiarazioni per i test e per la CI: quelle dei progetti (../Travel-planner/..., ../car-tracking/...) lì non ci
+# sono. Immich e il monitoraggio sono i file veri di services.d; "esempio" sta per un progetto con OpenID Connect.
+include = ["../../services.d/immich.toml", "../../services.d/monitoring.toml"]
+
+[services.esempio]
+name = "Esempio"
+redirect_uris = ["https://esempio.{BASE_DOMAIN}/callback", "app.esempio:///callback"]
+dev_redirect_uris = ["http://localhost:4000/callback"]
+health = ["http://esempio-app-1:8080/health"]
+compose_project = "esempio"
+backup = ["backups"]

@@ -53,6 +53,21 @@ EDGE_COMPOSE_FILE=infra/docker-compose.dev.yml infra/edge/dev.sh
 
 Il file di impostazioni (`infra/.env`) serve solo per `EDGE_SERVICES`; gli indirizzi di sviluppo sono fissi.
 
+## Controlli automatici
+
+A ogni push e pull request il workflow `check.yml` lancia:
+
+| Controllo | Cosa prova |
+|---|---|
+| `python -m unittest discover -s tests -t tests` (Python 3.11 e 3.13) | lettura di `.env` e dichiarazioni, configurazione di Authelia (con Docker finto), istruzioni SQL, controlli e destinatari del monitoraggio, certificati, cartelle della copia fuori dal server |
+| `tests/config-check.sh` | configurazione di sviluppo e di produzione validata dall'immagine di Authelia, compose con tutti i profili, `database.py sql`, `monitor.py show`, `offsite.py show` |
+| shellcheck | gli script `.sh` |
+
+Le dichiarazioni dei progetti (`../Travel-planner/...`) nella CI non ci sono: test e `config-check.sh` usano quelle
+di `tests/fixtures` (Immich e monitoraggio veri, più un servizio di esempio). In locale i test si lanciano dalla
+cartella del repository; `config-check.sh` scrive `.env` e `kit/data`, quindi va lanciato su una copia (si rifiuta
+se li trova già).
+
 ## Su Windows
 
 - Usare Git Bash; gli script impostano `MSYS2_ARG_CONV_EXCL` dove serve.
