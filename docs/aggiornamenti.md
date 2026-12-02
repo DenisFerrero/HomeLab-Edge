@@ -11,8 +11,12 @@ uno per progetto. Parte sempre con homelab-edge (nessun profilo).
   mano ([Installazione](installazione.md#aggiornare), [Database condiviso](database.md#aggiornare-limmagine)).
 - Quando: `UPDATES_SCHEDULE` nel `.env` (cron con i secondi, predefinito ogni giorno alle 4:00), dopo i backup
   notturni dei progetti (3:00 Travel Planner, 3:30 car-tracking).
-- Resoconto facoltativo: `UPDATES_NOTIFICATION_URL`, un URL shoutrrr (email `smtp://...`, Telegram,
-  ntfy...).
+- **Email dopo ogni aggiornamento**: la manda il monitoraggio (`monitoring-sync`), che entro 5 minuti vede un
+  container con un'immagine nuova e scrive agli stessi destinatari degli avvisi del servizio: i membri del suo
+  `admin_group` (es. `travel-planner-admin`) e di `monitoring-admin` ([Gruppi e ruoli](gruppi-e-ruoli.md)). Nell'email
+  ci sono il servizio, i container e le versioni (es. `1.2.0 -> 1.3.0`). Vale anche per un aggiornamento fatto a mano;
+  un aggiornamento non riuscito non manda email (`docker compose logs watchtower`), ma se il servizio non riparte
+  avvisa il monitoraggio come sempre. Serve il monitoraggio attivo ([Monitoraggio](monitoraggio.md)).
 - Immagini private su GHCR: `docker login ghcr.io` sul server e il montaggio di `config.json` indicato nel file.
 
 ## Nei progetti

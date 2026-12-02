@@ -11,8 +11,8 @@ car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Dock
   (`stato.example.com`) e gli indirizzi dei servizi puntano al server.
 - Porta **443** raggiungibile da Internet (il certificato arriva con la sfida TLS-ALPN). La 80 serve solo a
   rimandare su HTTPS e sul router può restare chiusa.
-- Un server di posta (SMTP): Authelia manda il codice per registrare una passkey e quello per reimpostare la
-  password, il monitoraggio gli avvisi.
+- Un server di posta (SMTP): Authelia manda il codice per registrare una passkey o un codice a tempo e quello per
+  reimpostare la password, il monitoraggio gli avvisi e le email sugli aggiornamenti.
 - Nessun altro programma sulle porte 80 e 443 (un servizio che oggi ha il proprio Caddy o Traefik va prima
   portato dietro homelab-edge).
 - Server preparato ([Preparazione del server](server.md)): aggiornamenti automatici, SSH solo con chiavi, firewall,
@@ -75,14 +75,14 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |
 | `USERS_ADMIN_GROUP` | gruppo che apre la pagina degli utenti (`lldap_admin`) |
 | `LDAP_BASE_DN` | base di lldap |
-| `TOTP_ENABLED` | `true` per permettere anche i codici a tempo come secondo fattore |
+| `TOTP_ENABLED` | codici a tempo come secondo fattore in alternativa alle passkey (predefinito `true`; `false` = solo passkey) |
 | `SMTP_*` | server di posta; `SMTP_TLS=false` solo per un relay locale senza TLS |
 | `FIRST_ADMIN_*` | primo amministratore |
 | `LLDAP_UID`, `LLDAP_GID` | utente con cui gira lldap |
 | `EDGE_BACKUP_DIR`, `EDGE_BACKUP_HOUR`, `EDGE_BACKUP_KEEP_DAYS` | backup notturno |
 | `DATABASE_MEMORY` | memoria del database condiviso ([Database condiviso](database.md)) |
-| `UPDATES_SCHEDULE`, `UPDATES_NOTIFICATION_URL` | aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
-| `MONITORING_HOST`, `MONITORING_INTERVAL`, `MONITORING_HEARTBEAT_URL` | pagina di stato, frequenza dei controlli, battito esterno ([Monitoraggio](monitoraggio.md)) |
+| `UPDATES_SCHEDULE` | ora degli aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
+| `MONITORING_HOST`, `MONITORING_INTERVAL` | pagina di stato e frequenza dei controlli ([Monitoraggio](monitoraggio.md)) |
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
 | `MONITORING_CERT_MIN_DAYS` | giorni prima della scadenza di un certificato per l'avviso, 14 ([Monitoraggio](monitoraggio.md#certificati)) |
 | `MONITORING_SMART` | `true` per gli avvisi sulla salute dei dischi ([Preparazione del server](server.md#salute-dei-dischi-smart)) |

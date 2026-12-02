@@ -3,7 +3,8 @@
 # com.centurylinklabs.watchtower.enable=true (backend di car-tracking, API e app web di Travel Planner): scarica di
 # nuovo il loro tag (es. ghcr.io/...:2), li ricrea con la stessa configurazione e cancella l'immagine vecchia.
 # Database, Traefik, Authelia e lldap non hanno l'etichetta: si aggiornano a mano, con le versioni fissate nei file.
-# Guida: docs/aggiornamenti.md.
+# L'email su ogni aggiornamento la manda monitoring-sync (monitoring/), che vede cambiare l'immagine dei container e
+# scrive agli stessi amministratori degli avvisi del servizio. Guida: docs/aggiornamenti.md.
 
 services:
   watchtower:
@@ -18,8 +19,6 @@ services:
       # Secondi minuti ore giorno mese giorno-della-settimana: dopo i backup notturni dei progetti (3:00 Travel
       # Planner, 3:30 car-tracking), così le migrazioni all'avvio trovano un backup fresco.
       WATCHTOWER_SCHEDULE: ${UPDATES_SCHEDULE:-0 0 4 * * *}
-      # Resoconto facoltativo degli aggiornamenti (URL shoutrrr: smtp://, telegram://, ntfy://...).
-      WATCHTOWER_NOTIFICATION_URL: ${UPDATES_NOTIFICATION_URL:-}
     # Socket diretto, non docker-proxy: Watchtower crea e cancella container, e un proxy che lo permette vale quanto
     # il socket. Non è esposto: nessuna porta, nessuna rete con i servizi.
     volumes:

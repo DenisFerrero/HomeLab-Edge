@@ -39,8 +39,8 @@ services:
       - traefik.http.services.monitoring.loadbalancer.server.port=8080
 
   # Ogni 5 minuti: destinatari degli avvisi dai gruppi di lldap (account di sola lettura), stato dei container
-  # (dall'API di Docker in sola lettura) e spazio libero sui dischi inviati a Gatus, battito facoltativo verso un
-  # servizio esterno (MONITORING_HEARTBEAT_URL) per sapere anche quando si ferma tutto il server.
+  # (dall'API di Docker in sola lettura) e spazio libero sui dischi inviati a Gatus. Manda da sé due email: gli
+  # aggiornamenti dei servizi (container di Watchtower con un'immagine nuova) e Gatus fermo.
   monitoring-sync:
     image: python:3.13.9-alpine3.22
     restart: unless-stopped
@@ -48,10 +48,16 @@ services:
     environment:
       TZ: ${TZ:-Europe/Rome}
       MONITORING_DATA: /data
-      # Indirizzo a cui vanno gli avvisi se nessun gruppo ha destinatari (mai una configurazione senza).
+      # Server di posta di Authelia, per le email sugli aggiornamenti e su Gatus fermo. SMTP_FROM è anche l'indirizzo
+      # a cui vanno gli avvisi se nessun gruppo ha destinatari (mai una configurazione senza).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TLS: ${SMTP_TLS:-true}
-      MONITORING_HEARTBEAT_URL: ${MONITORING_HEARTBEAT_URL:-}
+      EDGE_NAME: ${EDGE_NAME:-Homelab}
+      MONITORING_HOST: ${MONITORING_HOST:-stato.${BASE_DOMAIN}}
       MONITORING_DISK_MIN_FREE: ${MONITORING_DISK_MIN_FREE:-10}
       MONITORING_DISK_EXTRA: ${MONITORING_DISK_EXTRA:-}
     volumes:
@@ -63,7 +69,7 @@ services:
       - disk-probe:/disks/docker:ro
       # Facoltativo, un altro disco da controllare (es. quello dei backup): cartella del server in sola lettura.
       - ${MONITORING_DISK_EXTRA:-./data}:/disks/extra:ro
-    # lldap e Gatus sulla rete edge, che ha anche Internet (battito); il proxy dell'API di Docker su docker-api.
+    # lldap e Gatus sulla rete edge, che ha anche Internet (posta); il proxy dell'API di Docker su docker-api.
     networks:
       - edge
       - docker-api

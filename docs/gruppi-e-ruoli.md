@@ -5,17 +5,30 @@ gruppi; ogni servizio decide da sé i ruoli interni, leggendo i gruppi dal token
 
 ## Gruppi
 
-| Gruppo | Effetto |
-|---|---|
-| `<servizio>` (es. `travel-planner`, `immich`) | può entrare nel servizio; chi non è nel gruppo viene fermato da Authelia prima di arrivare al servizio |
-| `<servizio>-admin` | amministratore del servizio, se il servizio lo prevede |
-| `lldap_admin` | gestisce utenti e gruppi (pagina `USERS_HOST`, protetta anche da Authelia con passkey) |
-| `monitoring` | apre la pagina di stato del monitoraggio (`MONITORING_HOST`) |
-| `monitoring-admin` | riceve gli avvisi di tutti i servizi, compresi Traefik, Authelia, lldap e database ([Monitoraggio](monitoraggio.md)) |
-| `lldap_strict_readonly` | legge utenti e gruppi senza poterli cambiare: solo l'account `monitoring-reader` del monitoraggio |
+I gruppi di questa installazione, con le dichiarazioni di oggi (Travel Planner, car-tracking, Immich, monitoraggio).
+Li crea `kit/setup.sh` (`group` e `admin_group` delle dichiarazioni cambiano i nomi predefiniti); il primo
+amministratore (`FIRST_ADMIN_*`) finisce in tutti.
 
-I gruppi dei servizi li crea `kit/setup.sh` dalle dichiarazioni (`group` e `admin_group` cambiano i nomi
-predefiniti).
+| Gruppo | Chi metterci | Cosa permette | Email che riceve |
+|---|---|---|---|
+| `travel-planner` | chi usa Travel Planner | entrare in Travel Planner | - |
+| `travel-planner-admin` | chi gestisce Travel Planner (anche in `travel-planner`) | ruolo Admin: pagina Utenti, stato del sistema | Travel Planner non risponde o ha container non sani; Travel Planner aggiornato |
+| `car-tracking` | chi usa car-tracking | entrare in car-tracking | - |
+| `car-tracking-admin` | chi gestisce car-tracking (anche in `car-tracking`) | amministrazione di car-tracking | car-tracking non risponde o ha container non sani (backup compresi); car-tracking aggiornato |
+| `immich` | chi usa Immich | entrare in Immich | - |
+| `immich-admin` | chi gestisce Immich (anche in `immich`) | amministratore di Immich (`immich_role`) | Immich non risponde o ha container non sani |
+| `monitoring` | chi deve vedere lo stato dei servizi | pagina di stato `MONITORING_HOST` | - |
+| `monitoring-admin` | chi si occupa del server (almeno una persona, meglio due) | - | **tutti** gli avvisi: servizi, Traefik, Authelia, lldap, database, container di homelab-edge (backup, copia fuori dal server, CrowdSec), dischi, certificati, Gatus fermo; tutti gli aggiornamenti |
+| `lldap_admin` | chi gestisce utenti e gruppi | pagina `USERS_HOST` (dietro Authelia con il secondo fattore) | - |
+| `lldap_strict_readonly` | solo l'account `monitoring-reader` | leggere utenti, gruppi ed email senza cambiarli | - |
+
+Le email di "servizio non risponde" e degli aggiornamenti vanno quindi ai membri del gruppo `-admin` del servizio
+**più** quelli di `monitoring-admin`: chi gestisce un solo servizio sta solo nel suo `-admin`, chi gestisce il server
+in `monitoring-admin` (e riceve tutto). Si cambia solo in lldap, entro 5 minuti vale anche per gli avvisi; un gruppo
+senza nessuno passa a `monitoring-admin`. Dettagli in [Monitoraggio](monitoraggio.md#chi-riceve-cosa).
+
+`python3 monitoring/monitor.py show` stampa i controlli e i gruppi che ricevono gli avvisi di ognuno, letti dalle
+dichiarazioni attuali; un servizio aggiunto dopo ha i suoi due gruppi `<id>` e `<id>-admin` con le stesse regole.
 
 Il gruppo `-admin` **non** fa entrare da solo: un amministratore deve essere in entrambi (`travel-planner` e
 `travel-planner-admin`).

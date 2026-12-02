@@ -47,7 +47,7 @@ DEV = {
     "LDAP_BASE_DN": "dc=homelab,dc=local",
     "EDGE_NAME": "Homelab (sviluppo)",
     "USERS_ADMIN_GROUP": "lldap_admin",
-    "TOTP_ENABLED": "false",
+    "TOTP_ENABLED": "true",
 }
 # In sviluppo su https://127.0.0.1:9091 le passkey non funzionano (WebAuthn non accetta un indirizzo IP): i servizi
 # chiedono solo la password. DEV_POLICY=two_factor per provare passkey e password su https://auth.edge.localhost:9091.
@@ -109,7 +109,7 @@ def settings(args) -> dict[str, str]:
     env["LDAP_BASE_DN"] = env.get("LDAP_BASE_DN") or "dc=homelab,dc=local"
     env["EDGE_NAME"] = env.get("EDGE_NAME") or "Homelab"
     env["USERS_ADMIN_GROUP"] = env.get("USERS_ADMIN_GROUP") or "lldap_admin"
-    env["TOTP_ENABLED"] = env.get("TOTP_ENABLED") or "false"
+    env["TOTP_ENABLED"] = env.get("TOTP_ENABLED") or "true"
     return env
 
 
@@ -316,8 +316,9 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
             marker.write_text(sans, encoding="utf-8")
         config["server"]["tls"] = {"key": "/secrets/tls.key", "certificate": "/secrets/tls.crt"}
 
-    # Secondo fattore: passkey (WebAuthn). Con "Accedi con una passkey" la passkey fa da primo fattore e la password
-    # da secondo; TOTP (app di codici) solo se attivato in .env.
+    # Secondo fattore: passkey (WebAuthn) o, in alternativa, codice a tempo (TOTP, app di codici; TOTP_ENABLED=false
+    # per lasciare solo le passkey). Con "Accedi con una passkey" la passkey fa da primo fattore e la password da
+    # secondo.
     config["totp"] = {"disable": env["TOTP_ENABLED"].lower() != "true", "issuer": edge_name}
     config["webauthn"] = {
         "disable": False,
