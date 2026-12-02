@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# homelab-edge kit 1.3.0 - ripristina un backup di Authelia e lldap (archivio edge-AAAAMMGG-HHMMSS.tar.gz di backup.sh).
+# homelab-edge - ripristina un backup di Authelia e lldap (archivio edge-AAAAMMGG-HHMMSS.tar.gz di backup.sh).
 #   restore.sh <archivio>
 # Ferma Authelia e lldap, sposta i dati attuali in data/prod.prima-del-ripristino-<data> (non cancella niente),
 # estrae l'archivio in data/prod, rigenera la configurazione (che dipende anche dal .env attuale) e riavvia.
-# Serve anche per passare da standalone a homelab-edge e viceversa: docs/standalone.md.
+# Serve anche per portare in homelab-edge l'accesso di un progetto con il kit copiato (docs/migrazione-progetti.md).
 #
 # Variabili come setup.sh: EDGE_ENV_FILE, EDGE_COMPOSE_FILE.
 set -euo pipefail
@@ -12,7 +12,7 @@ KIT="$(cd "$(dirname "$0")" && pwd)"
 export EDGE_ENV_FILE="${EDGE_ENV_FILE:-$KIT/../.env}"
 EDGE_COMPOSE_FILE="${EDGE_COMPOSE_FILE:-$KIT/../docker-compose.yml}"
 PY="$(command -v python3 || command -v python)"
-COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE" --profile standalone)
+COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE")
 
 archive="${1:-}"
 if [[ -z "$archive" || ! -f "$archive" ]]; then

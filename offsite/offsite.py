@@ -73,7 +73,7 @@ def compose_cmd(args, env: dict) -> list[str]:
     cmd = ["docker", "compose", "-f", str(compose)]
     if Path(env["_ENV_FILE"]).exists():
         cmd += ["--env-file", env["_ENV_FILE"]]
-    # --profile sostituisce COMPOSE_PROFILES: si ripetono anche quelli del .env (standalone, da cui dipendono altri).
+    # --profile sostituisce COMPOSE_PROFILES: si ripetono anche quelli del .env.
     for profile in dict.fromkeys(configured_profiles(env) + ["offsite"]):
         cmd += ["--profile", profile]
     return cmd

@@ -1,5 +1,5 @@
-# Aggiornamenti automatici dei servizi del server: un solo Watchtower per tutti i progetti dietro homelab-edge (in
-# standalone ogni progetto ha il suo). Aggiorna solo i container con l'etichetta
+# Aggiornamenti automatici dei servizi del server: un solo Watchtower per tutti i progetti dietro homelab-edge (nei
+# loro compose non ce n'è). Aggiorna solo i container con l'etichetta
 # com.centurylinklabs.watchtower.enable=true (backend di car-tracking, API e app web di Travel Planner): scarica di
 # nuovo il loro tag (es. ghcr.io/...:2), li ricrea con la stessa configurazione e cancella l'immagine vecchia.
 # Database, Traefik, Authelia e lldap non hanno l'etichetta: si aggiornano a mano, con le versioni fissate nei file.

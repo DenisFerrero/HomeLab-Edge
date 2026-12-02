@@ -66,8 +66,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 
 | Variabile | Significato |
 |---|---|
-| `COMPOSE_PROFILES=standalone` | avvia i servizi del kit; in homelab-edge sempre così |
-| `EDGE_EXTERNAL=false` | homelab-edge crea la rete `edge` |
+| `COMPOSE_PROFILES` | profili facoltativi: `offsite` per la [copia fuori dal server](backup-offsite.md); vuoto altrimenti |
 | `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
 | `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
 | `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |
@@ -96,7 +95,7 @@ Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), co
 
 - [Aggiungere un servizio](aggiungere-un-servizio.md): dichiarazione ed etichette di Traefik.
 - Immich: impostazioni OAuth in `services.d/immich.toml`.
-- Travel Planner: [Migrazione da Travel Planner](migrazione-da-travel-planner.md).
+- Travel Planner fino alla M42 o un progetto con il kit copiato: [Migrazione dei progetti](migrazione-progetti.md).
 
 ## Aggiornare
 

@@ -19,8 +19,8 @@ rete homelab-db (interna, senza Internet)
 - Servizio `database` in `database/compose.yml`, incluso da `docker-compose.yml`: parte sempre con homelab-edge
   (nessun profilo). Dati nel volume Docker `homelab-db-data`.
 - Raggiungibile solo dalla rete `homelab-db`, con il nome `homelab-db` e la porta 5432. Nessuna porta sul server.
-- I progetti in modalità [standalone](standalone.md) non lo usano: avviano il loro database, sempre con un account
-  dedicato e non con il superutente.
+- I progetti in produzione non hanno un loro PostgreSQL: usano questo, ognuno con il suo database e il suo account.
+  In sviluppo hanno il loro (nei loro compose di sviluppo).
 
 ## Dichiarazioni
 
@@ -70,19 +70,10 @@ La memoria per la regolazione automatica di PostgreSQL (`timescaledb-tune`, alla
 
 ## Collegare un servizio
 
-Nel `.env` del progetto, oltre a `COMPOSE_PROFILES=` vuoto e `EDGE_EXTERNAL=true`:
-
-```dotenv
-POSTGRES_HOST=homelab-db
-POSTGRES_PASSWORD=<contenuto di database/data/secrets/db_<account>>
-DATABASE_EXTERNAL=true
-DATABASE_NETWORK=homelab-db
-```
-
-Il compose del progetto dichiara la rete del database `external: ${DATABASE_EXTERNAL:-false}` con nome
-`${DATABASE_NETWORK:-...}` e il proprio PostgreSQL nel profilo `standalone`, con `depends_on` `required: false`: con
-`COMPOSE_PROFILES` vuoto non parte e il servizio usa quello di homelab-edge. Guide dei progetti: car-tracking
-`docs/server/install.md`, Travel Planner `docs/produzione.md`.
+Il compose del progetto collega i servizi che usano il database alla rete esterna `homelab-db` (interna, senza
+Internet) e nel suo `.env` ci sono host `homelab-db`, porta 5432, database, account e la password di
+`database/data/secrets/db_<account>`. Guide dei progetti: car-tracking `docs/server/install.md`, Travel Planner
+`docs/produzione.md`.
 
 Un servizio nuovo: una voce in `databases.toml` con le estensioni che le sue migrazioni creano (l'account crea da
 solo solo quelle *trusted*, come `citext`), `database.py setup`, poi le variabili sopra.
@@ -94,8 +85,8 @@ homelab-edge non fa il dump dei database dei servizi. Ruoli e permessi non sono 
 `database.py setup` (su un server nuovo: prima `setup`, poi i ripristini dei progetti).
 
 Un dump di TimescaleDB si carica solo con la **stessa versione di TimescaleDB** da cui viene (catalogo
-dell'estensione): car-tracking usa la stessa versione di questa immagine anche in standalone, così i dump passano
-da un database all'altro. Aggiornando l'immagine, aggiornare anche quella dei progetti.
+dell'estensione): car-tracking usa la stessa versione di questa immagine anche in sviluppo e nei test, così i dump
+passano da un database all'altro. Aggiornando l'immagine, aggiornare anche quella dei progetti.
 
 ## Aggiornare l'immagine
 

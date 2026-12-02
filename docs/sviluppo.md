@@ -1,7 +1,8 @@
 # Sviluppo
 
-L'ambiente di sviluppo riproduce sul PC quello che Travel Planner aveva con la sua Authelia: stessi indirizzi,
-stessi utenti, stessa password.
+Un solo ambiente di sviluppo per tutti i progetti: Authelia, lldap e Mailpit sul PC, con i servizi di
+`services.toml` (i progetti clonati accanto a homelab-edge, Immich e il monitoraggio). Stessi indirizzi, utenti e
+password che Travel Planner aveva con la sua Authelia.
 
 ```bash
 kit/dev.sh
@@ -18,11 +19,11 @@ Utenti, password `travelplanner-dev` (`DEV_PASSWORD`):
 | Utente | Email | Gruppi |
 |---|---|---|
 | `amministratore` | `admin@travelplanner.local` | tutti i gruppi dei servizi e `lldap_admin` |
-| `bea` | `bea-42499@example.com` | solo il gruppo del primo servizio dichiarato (`travel-planner`) |
+| `bea` | `bea-42499@example.com` | i gruppi di accesso dei servizi (`travel-planner`, `car-tracking`, ...), nessun gruppo di amministratori |
 | `ospite` | `ospite@travelplanner.local` | nessuno: Authelia non lo fa entrare |
 
 I servizi usano i `dev_redirect_uris` delle dichiarazioni. Segreti dei client: `python kit/edge.py secrets --dev
---show`. Fermare: `docker compose -f docker-compose.dev.yml --profile standalone stop`.
+--show`. Fermare: `docker compose -f docker-compose.dev.yml stop`.
 
 ## Passkey in sviluppo
 
@@ -44,14 +45,24 @@ certificato lo comprende e c'è un cookie anche per quel nome.
 
 ## Nei progetti
 
-Un progetto con il kit (`infra/edge/`) usa lo stesso script con il proprio compose di sviluppo, che include
-`edge/compose.edge.dev.yml`:
+Travel Planner e car-tracking non hanno un'Authelia loro, nemmeno in sviluppo: homelab-edge va clonato accanto al
+progetto, come sul server, e si avvia questo ambiente.
 
-```bash
-EDGE_COMPOSE_FILE=infra/docker-compose.dev.yml infra/edge/dev.sh
+```text
+Projects/
+  homelab-edge/                              kit/dev.sh, kit/data/dev (segreti e dati di sviluppo)
+  Travel-planner/                            infra/edge/service.toml
+  car-tracking/workspace/car-tracking/       edge/service.toml
 ```
 
-Il file di impostazioni (`infra/.env`) serve solo per `EDGE_SERVICES`; gli indirizzi di sviluppo sono fissi.
+```bash
+../homelab-edge/kit/dev.sh                   # da Travel-planner
+```
+
+Un progetto che manca si salta (`optional_include` in `services.toml`): basta clonare quelli su cui si lavora. Dopo
+aver clonato un altro progetto, o cambiato la sua dichiarazione, si rilancia `kit/dev.sh`: aggiunge client e gruppi,
+utenti e passkey restano. Il progetto legge da `kit/data/dev/secrets/` il segreto del suo client
+(`oidc_client_<id>`) e il certificato di Authelia (`tls.crt`): i percorsi sono nelle sue impostazioni di sviluppo.
 
 ## Controlli automatici
 

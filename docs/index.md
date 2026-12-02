@@ -26,6 +26,5 @@ Internet ─443─> Traefik ──> auth.<dominio>    Authelia ──LDAP──>
 - [CrowdSec](crowdsec.md): blocco degli indirizzi che attaccano
 - [Backup e ripristino](backup-ripristino.md)
 - [Copia dei backup fuori dal server](backup-offsite.md)
-- [Modalità standalone](standalone.md): i progetti che girano anche senza homelab-edge
-- [Migrazione da Travel Planner](migrazione-da-travel-planner.md)
+- [Migrazione dei progetti](migrazione-progetti.md): da Travel Planner fino alla M42 e dai progetti con il kit copiato
 - [Sviluppo](sviluppo.md)

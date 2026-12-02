@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# homelab-edge kit 1.3.0 - prepara o aggiorna Traefik, Authelia e lldap in produzione:
+# homelab-edge - prepara o aggiorna Traefik, Authelia e lldap in produzione:
 #   1. genera segreti e configurazione di Authelia (data/prod) dalle dichiarazioni dei servizi e dal .env;
 #   2. avvia lldap e crea i gruppi dei servizi;
 #   3. se nel .env ci sono FIRST_ADMIN_USER e FIRST_ADMIN_EMAIL, crea il primo amministratore (in tutti i gruppi dei
@@ -10,7 +10,7 @@
 # Variabili (facoltative):
 #   EDGE_ENV_FILE       impostazioni (predefinito: ../.env rispetto a questa cartella)
 #   EDGE_COMPOSE_FILE   compose che include compose.edge.yml (predefinito: ../docker-compose.yml)
-# Vedi docs/installazione.md e docs/standalone.md.
+# Vedi docs/installazione.md.
 set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -24,12 +24,7 @@ if [[ ! -f "$EDGE_ENV_FILE" ]]; then
 fi
 # Impostazioni lette da edge.py, con i suoi predefiniti (il .env non si legge con "source").
 get() { "$PY" "$KIT/edge.py" get "$@"; }
-if [[ "$(get EDGE_EXTERNAL false)" == "true" ]]; then
-  echo "EDGE_EXTERNAL=true: Traefik, Authelia e lldap sono quelli di homelab-edge. Aggiungi il servizio lì" >&2
-  echo "(docs/aggiungere-un-servizio.md) e lancia il suo kit/setup.sh." >&2
-  exit 1
-fi
-COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE" --profile standalone)
+COMPOSE=(docker compose -f "$EDGE_COMPOSE_FILE" --env-file "$EDGE_ENV_FILE")
 
 "$PY" "$KIT/edge.py" config
 mkdir -p "$KIT/data/prod/letsencrypt"

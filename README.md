@@ -12,8 +12,8 @@ python3 database/database.py setup
 python3 monitoring/monitor.py setup
 ```
 
-- `kit/`: tutto ciò che serve ad avviare l'accesso, copiabile nei progetti per la modalità standalone
-  (`docs/standalone.md`);
+- `kit/`: ingresso e accesso (Traefik, Authelia, lldap, backup), `edge.py` per la configurazione di Authelia e i
+  gruppi, ambiente di sviluppo comune ai progetti (`kit/dev.sh`, `docs/sviluppo.md`);
 - `services.toml`, `services.d/`: servizi dietro homelab-edge (le dichiarazioni dei progetti si includono dai loro
   repository);
 - `database/`, `databases.toml`: PostgreSQL condiviso e database dei servizi (`docs/database.md`);

@@ -17,13 +17,8 @@ uno per progetto. Parte sempre con homelab-edge (nessun profilo).
 
 ## Nei progetti
 
-Con homelab-edge il Watchtower del progetto resta spento, altrimenti due Watchtower aggiornerebbero gli stessi
-container:
-
-| Progetto | Standalone | Dietro homelab-edge |
-|---|---|---|
-| car-tracking | profilo `autoupdate` (`COMPOSE_PROFILES=standalone,autoupdate`) | `COMPOSE_PROFILES=` vuoto: lo aggiorna homelab-edge |
-| Travel Planner | profilo `standalone` | `COMPOSE_PROFILES=` vuoto: lo aggiorna homelab-edge |
+I progetti (car-tracking, Travel Planner) non hanno un loro Watchtower: li aggiorna solo questo, altrimenti due
+Watchtower aggiornerebbero gli stessi container.
 
 Un servizio nuovo da aggiornare da solo mette l'etichetta `com.centurylinklabs.watchtower.enable=true` sui container
 delle sue immagini (mai sul database) e usa un tag che segue le versioni compatibili (es. il numero di versione

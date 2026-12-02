@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""homelab-edge kit 1.3.0 - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire
-dalle dichiarazioni dei servizi (file TOML).
+"""homelab-edge - configurazione di Authelia (OpenID Connect, regole di accesso) e gruppi in lldap a partire dalle
+dichiarazioni dei servizi (file TOML).
 
-Un solo file, solo libreria standard di Python (3.11+): si copia così com'è (con il resto della cartella kit) nei
-progetti che devono poter avviare da soli Traefik, Authelia e lldap (modalità standalone). Chiavi, certificati e hash
-li produce l'immagine di Authelia (docker run).
+Un solo file, solo libreria standard di Python (3.11+). Chiavi, certificati e hash li produce l'immagine di Authelia
+(docker run).
 
   edge.py config     [--dev]           segreti (generati una volta e poi riusati) e configurazione di Authelia
   edge.py groups     [--dev] [...]     crea in lldap i gruppi dei servizi (e gli utenti indicati con --user)
-  edge.py all-groups [--dev] [--first] gruppi dei servizi separati da virgola (per gli script)
+  edge.py all-groups [--dev] [--users] gruppi dei servizi separati da virgola (per gli script); --users solo quelli
+                                       di accesso, senza i gruppi degli amministratori
   edge.py secrets    [--dev] [--show]  segreto del client OpenID Connect di ogni servizio, da dare al servizio
   edge.py get        CHIAVE [predef.]  valore di un'impostazione con i predefiniti del kit (per gli script)
   edge.py version
@@ -17,7 +17,9 @@ Opzioni comuni:
   --env-file FILE   impostazioni (predefinito: variabile EDGE_ENV_FILE, altrimenti ../.env rispetto a questo file)
   --services FILE   dichiarazione dei servizi, ripetibile (predefinito: EDGE_SERVICES nelle impostazioni, file
                     separati da virgola e relativi alla cartella del file delle impostazioni; altrimenti
-                    ../services.toml rispetto a questo file). Un file può includerne altri: include = ["a.toml"].
+                    ../services.toml rispetto a questo file). Un file può includerne altri: include = ["a.toml"];
+                    optional_include per quelli che possono mancare (i repository dei progetti accanto a
+                    homelab-edge: sul PC di sviluppo magari ce n'è uno solo), saltati con un avviso.
 
 Segreti, configurazione generata e database stanno in data/prod e data/dev accanto a questo file. In sviluppo gli
 indirizzi sono fissi (https://127.0.0.1:9091, lldap su localhost:17170).
@@ -36,7 +38,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-KIT_VERSION = "1.3.0"
+# Versione di homelab-edge, scritta nella configurazione generata. Dalla 2.0.0 il kit non si copia più nei progetti.
+KIT_VERSION = "2.0.0"
 AUTHELIA_IMAGE = os.environ.get("AUTHELIA_IMAGE", "authelia/authelia:4.39.28")
 KIT_DIR = Path(__file__).resolve().parent
 
@@ -154,6 +157,11 @@ def read_services(path: Path, found: dict[str, tuple[Path, dict]], chain: tuple[
         sys.exit(f"{show(path)}: {e}")
     for item in data.get("include", []):
         read_services(path.parent / item, found, chain + (path,))
+    for item in data.get("optional_include", []):
+        if (path.parent / item).exists():
+            read_services(path.parent / item, found, chain + (path,))
+        else:
+            print(f"Non trovato, saltato: {show(path.parent / item)} (optional_include di {show(path)})", file=sys.stderr)
     for sid, spec in data.get("services", {}).items():
         if sid in found and found[sid][0] != path:
             sys.exit(f"Il servizio {sid} è dichiarato sia in {show(found[sid][0])} sia in {show(path)}")
@@ -474,7 +482,7 @@ def cmd_config(args) -> None:
     secret_file(sec, "lldap_key_seed")
 
     config = build_config(env, services, sec, args.dev)
-    header = [f"# Generato da edge.py (homelab-edge kit {KIT_VERSION}) dalle dichiarazioni dei servizi e dalle impostazioni:",
+    header = [f"# Generato da edge.py (homelab-edge {KIT_VERSION}) dalle dichiarazioni dei servizi e dalle impostazioni:",
               "# non modificare a mano, si riscrive a ogni preparazione. Contiene segreti: permessi 600.", ""]
     out = conf / "configuration.yml"
     out.write_text("\n".join(header + to_yaml(config)) + "\n", encoding="utf-8")
@@ -585,8 +593,8 @@ def cmd_groups(args) -> None:
 def cmd_all_groups(args) -> None:
     env = settings(args)
     services = load_services(args, env)
-    if args.first:
-        print(services[0]["group"] if services else "")
+    if args.users:
+        print(",".join(dict.fromkeys(s["group"] for s in services)))
     else:
         print(",".join(all_groups(services, env)))
 
@@ -626,7 +634,7 @@ def main() -> None:
     p.add_argument("--container", help="container lldap in cui impostare la password")
     p.set_defaults(func=cmd_groups)
     p = sub.add_parser("all-groups", parents=[common], help="gruppi dei servizi, separati da virgola")
-    p.add_argument("--first", action="store_true", help="solo il gruppo del primo servizio (utente di prova bea)")
+    p.add_argument("--users", action="store_true", help="solo i gruppi di accesso, senza amministratori (utente di prova bea)")
     p.set_defaults(func=cmd_all_groups)
     p = sub.add_parser("get", parents=[common], help="valore di un'impostazione (per gli script)")
     p.add_argument("key")
@@ -636,7 +644,7 @@ def main() -> None:
     p.add_argument("--show", action="store_true")
     p.set_defaults(func=cmd_secrets)
     p = sub.add_parser("version", help="versione del kit")
-    p.set_defaults(func=lambda _: print(f"homelab-edge kit {KIT_VERSION} (Authelia {AUTHELIA_IMAGE.split(':')[-1]})"))
+    p.set_defaults(func=lambda _: print(f"homelab-edge {KIT_VERSION} (Authelia {AUTHELIA_IMAGE.split(':')[-1]})"))
     args = parser.parse_args()
     args.func(args)
 
