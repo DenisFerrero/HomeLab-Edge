@@ -14,11 +14,27 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 - Dichiarazioni dei servizi: `services.toml` (con `include`) e `services.d/`; quelle dei progetti stanno nei loro
   repository.
 - Variabili del kit con prefisso `EDGE_` quando possono scontrarsi con quelle di un progetto.
+- `database/` (non nel kit, i progetti in standalone hanno il loro database): PostgreSQL condiviso
+  (`timescaledb-ha`), `database.py` crea da `databases.toml` database, account dedicati (mai superutente, `CONNECT`
+  tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine standalone di car-tracking.
+- `updates/` (non nel kit): un solo Watchtower per i servizi dietro homelab-edge, solo container con l'etichetta
+  `com.centurylinklabs.watchtower.enable=true`; i progetti tengono il loro Watchtower solo in standalone.
+- Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, rete interna
+  `docker-api`): Traefik e `monitoring-sync` passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
+  e cancellare container.
+- `monitoring/` (non nel kit): Gatus. `monitor.py setup` genera i controlli dal campo `health` delle dichiarazioni
+  (usa `kit/edge.py` per leggerle) e crea l'account lldap `monitoring-reader` (`lldap_strict_readonly`, mai uno con
+  permessi di scrittura); `monitor.py sync` (container `monitoring-sync`, senza kit) riscrive i destinatari dai
+  gruppi `admin_group` + `monitoring-admin` e invia a Gatus (endpoint esterni) stato dei container per progetto
+  compose (`compose_project`) e spazio su disco. Mai email o password nei file del repository: stanno in lldap e nel
+  `.env` (Gatus sostituisce `${SMTP_*}`).
 
 ## Verifiche
 
 ```bash
 python kit/edge.py config --dev && docker compose -f docker-compose.dev.yml --profile standalone config -q
+python database/database.py sql     # istruzioni del database condiviso (setup le esegue)
+python monitoring/monitor.py show    # controlli del monitoraggio e gruppi dei destinatari
 kit/dev.sh            # poi: docker compose -f docker-compose.dev.yml --profile standalone exec authelia \
                       #   authelia validate-config --config /config/configuration.yml
 ```

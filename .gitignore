@@ -4,3 +4,8 @@ kit/data/
 kit/backups/
 __pycache__/
 *.pyc
+
+# Database condiviso: password e dati
+database/data/
+# Monitoraggio: configurazione generata (con gli indirizzi email) e password dell'account di sola lettura
+monitoring/data/

@@ -1,0 +1,49 @@
+# Database PostgreSQL condiviso dai servizi del server (car-tracking, Travel Planner): una sola istanza, un database
+# e un account dedicato per ogni progetto, che apre solo il proprio database e non è superutente. L'utente "postgres"
+# (superutente) lo usa solo database.py per creare database, account ed estensioni. Si raggiunge dalla rete
+# "homelab-db" (interna, senza Internet) con il nome homelab-db, porta 5432. Database e account sono dichiarati in
+# databases.toml; preparazione con database/database.py setup, da rilanciare dopo ogni modifica. Guida:
+# docs/database.md.
+#
+# Immagine timescaledb-ha (Ubuntu, amd64 e arm64): PostgreSQL 17 con TimescaleDB (car-tracking), PostGIS (Travel
+# Planner) e le versioni precedenti di TimescaleDB, per ripristinare i dump fatti con un'immagine più vecchia.
+# Nei progetti in modalità standalone il database resta il loro.
+
+services:
+  database:
+    image: timescale/timescaledb-ha:pg17.12-ts2.32.2
+    restart: unless-stopped
+    # pg_stat_statements: query lente nel registro della piattaforma di car-tracking.
+    command: postgres -c shared_preload_libraries=timescaledb,pg_stat_statements
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # Memoria per la regolazione automatica di timescaledb-tune alla prima preparazione (shared_buffers, ...):
+      # quella del database, non di tutto il server.
+      TS_TUNE_MEMORY: ${DATABASE_MEMORY:-2GB}
+      TIMESCALEDB_TELEMETRY: "off"
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - database:/home/postgres/pgdata
+      - ./data/secrets/postgres_password:/run/secrets/postgres_password:ro
+    networks:
+      homelab-db:
+        aliases:
+          - homelab-db
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  # Volume Docker, non una cartella: i dati sono dell'utente postgres dell'immagine (uid 1000).
+  database:
+    name: homelab-db-data
+
+networks:
+  # I progetti la dichiarano esterna (DATABASE_EXTERNAL=true nei loro .env).
+  homelab-db:
+    name: homelab-db
+    internal: true

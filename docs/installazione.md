@@ -7,14 +7,15 @@ car-tracking, ...) hanno ognuno il proprio compose e si collegano alla rete Dock
 ## Requisiti
 
 - Linux con Docker e il plugin compose (v2.24 o successivo, per `include`), Python 3.11 o successivo.
-- DNS: `AUTH_HOST` (es. `auth.example.com`), `USERS_HOST` (`utenti.example.com`) e gli indirizzi dei servizi
-  puntano al server.
+- DNS: `AUTH_HOST` (es. `auth.example.com`), `USERS_HOST` (`utenti.example.com`), `MONITORING_HOST`
+  (`stato.example.com`) e gli indirizzi dei servizi puntano al server.
 - Porta **443** raggiungibile da Internet (il certificato arriva con la sfida TLS-ALPN). La 80 serve solo a
   rimandare su HTTPS e sul router può restare chiusa.
 - Un server di posta (SMTP): Authelia manda il codice per registrare una passkey e quello per reimpostare la
-  password.
+  password, il monitoraggio gli avvisi.
 - Nessun altro programma sulle porte 80 e 443 (un servizio che oggi ha il proprio Caddy o Traefik va prima
   portato dietro homelab-edge).
+- Log di Docker con un limite di dimensione ([Preparazione del server](server.md)).
 
 ## Prima installazione
 
@@ -23,6 +24,8 @@ git clone <repository> /srv/homelab-edge && cd /srv/homelab-edge
 cp .env.example .env
 nano .env               # dominio, SMTP, primo amministratore (FIRST_ADMIN_*)
 sudo kit/setup.sh       # sudo solo per dare a lldap la sua cartella (LLDAP_UID)
+python3 database/database.py setup   # database condiviso: database e account dedicati dei servizi
+python3 monitoring/monitor.py setup  # monitoraggio: controlli e avvisi agli amministratori
 ```
 
 `kit/setup.sh`:
@@ -36,6 +39,13 @@ sudo kit/setup.sh       # sudo solo per dare a lldap la sua cartella (LLDAP_UID)
 5. stampa dove sono i segreti dei client OpenID Connect da dare ai servizi.
 
 Si rilancia dopo ogni modifica ai servizi o al `.env`: segreti, utenti, gruppi e passkey restano.
+
+`database/database.py setup` avvia il PostgreSQL condiviso e crea, da `databases.toml`, il database e l'account
+dedicato di ogni servizio; le password da dare ai servizi sono in `database/data/secrets/` ([Database
+condiviso](database.md)).
+
+`monitoring/monitor.py setup` avvia Gatus, che controlla ogni minuto l'accesso, il database e i servizi e scrive agli
+amministratori presi dai gruppi di lldap ([Monitoraggio](monitoraggio.md)).
 
 Dopo l'avvio:
 
@@ -56,7 +66,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
 | `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
 | `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |
-| `<SERVIZIO>_HOST` | indirizzi dei servizi usati nelle dichiarazioni (`TRAVEL_PLANNER_HOST`, `IMMICH_HOST`) |
+| `<SERVIZIO>_HOST` | indirizzi dei servizi usati nelle dichiarazioni (`TRAVEL_PLANNER_HOST`, `IMMICH_HOST`, `CAR_TRACKING_HOST`) |
 | `ACME_EMAIL` | email per Let's Encrypt (facoltativa) |
 | `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |
 | `USERS_ADMIN_GROUP` | gruppo che apre la pagina degli utenti (`lldap_admin`) |
@@ -66,6 +76,10 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `FIRST_ADMIN_*` | primo amministratore |
 | `LLDAP_UID`, `LLDAP_GID` | utente con cui gira lldap |
 | `EDGE_BACKUP_DIR`, `EDGE_BACKUP_HOUR`, `EDGE_BACKUP_KEEP_DAYS` | backup notturno |
+| `DATABASE_MEMORY` | memoria del database condiviso ([Database condiviso](database.md)) |
+| `UPDATES_SCHEDULE`, `UPDATES_NOTIFICATION_URL` | aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
+| `MONITORING_HOST`, `MONITORING_INTERVAL`, `MONITORING_HEARTBEAT_URL` | pagina di stato, frequenza dei controlli, battito esterno ([Monitoraggio](monitoraggio.md)) |
+| `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
 
 Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
 
@@ -80,8 +94,12 @@ Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), co
 ```bash
 git pull
 kit/setup.sh            # rigenera la configurazione con le nuove versioni
+python3 database/database.py setup --no-start
+python3 monitoring/monitor.py setup --no-start
 docker compose pull && docker compose up -d
 ```
+
+Per una nuova versione del database vedi [Database condiviso](database.md#aggiornare-limmagine).
 
 Le versioni delle immagini sono fisse in `kit/compose.edge.yml` (e quella di Authelia in `kit/edge.py`, usata per
 generare chiavi e hash): si cambiano insieme.

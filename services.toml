@@ -8,7 +8,9 @@
 # questo (es. Projects/Travel-planner): il nome della cartella conta, sul server come qui.
 include = [
   "../Travel-planner/infra/edge/service.toml",
+  "../car-tracking/workspace/car-tracking/edge/service.toml",
   "services.d/immich.toml",
+  "services.d/monitoring.toml",
 ]
 
 # Campi di ogni servizio [services.<id>] (l'id è anche il client_id di OpenID Connect e il nome del gruppo):
@@ -24,20 +26,16 @@ include = [
 #   id_token_claims (dati da mettere anche nell'id_token)   solo oidc
 #   [services.<id>.claims]  dati extra nel token: nome = espressione CEL sugli attributi dell'utente
 #                           (groups, username, email, ...); il servizio li riceve chiedendo lo scope "<id>"
+#   health         indirizzi che il monitoraggio controlla ogni minuto (monitoring/, docs/monitoraggio.md), dalla
+#                  rete edge con il nome del container: "http://<container>:<porta>/<percorso>" (deve rispondere 200)
+#                  o "tcp://<container>:<porta>" (deve accettare la connessione). Se smette di rispondere scrive ai
+#                  membri di admin_group e di monitoring-admin. Il kit dei progetti in standalone lo ignora.
+#   compose_project  progetto compose dei container del servizio (predefinito: l'id): con health, il monitoraggio
+#                  avvisa anche quando uno di questi container è non sano (healthcheck, es. backup vecchio) o si
+#                  riavvia di continuo.
 #
 # Nei valori {VARIABILE} si sostituisce con il valore del .env (es. {TRAVEL_PLANNER_HOST}): usare nomi del tipo
 # <SERVIZIO>_HOST, da definire sia qui sia nel .env del profilo standalone del progetto.
-
-# Esempio per car-tracking quando avrà l'accesso con OpenID Connect: il file starà nel suo repository.
-# [services.car-tracking]
-# name = "Car Tracking"
-# type = "oidc"
-# redirect_uris = ["https://{CAR_TRACKING_HOST}/api/auth/oidc/callback"]
-# dev_redirect_uris = ["http://localhost:4000/api/auth/oidc/callback"]
-# scopes = ["openid", "profile", "email", "groups"]
-# token_endpoint_auth_method = "client_secret_basic"
-# pkce = true
-# id_token_claims = ["groups", "email", "email_verified", "preferred_username", "name"]
 
 # Esempio di servizio senza accesso proprio (es. una dashboard): Traefik chiede ad Authelia a ogni richiesta.
 # [services.grafana]

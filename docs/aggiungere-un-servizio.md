@@ -8,7 +8,7 @@ Un servizio dietro homelab-edge ha due parti:
 Ci sono due modi di proteggere un servizio:
 
 - **OpenID Connect** (`type = "oidc"`): il servizio ha il suo accesso e manda l'utente ad Authelia (Travel Planner,
-  Immich, car-tracking in futuro). Authelia controlla il gruppo prima di restituire il codice al servizio.
+  Immich, car-tracking). Authelia controlla il gruppo prima di restituire il codice al servizio.
 - **forward-auth** (`type = "forward-auth"`): il servizio non ha un accesso proprio; Traefik chiede ad Authelia
   prima di ogni richiesta e passa al servizio le intestazioni `Remote-User`, `Remote-Groups`, `Remote-Email`,
   `Remote-Name` (es. una dashboard).
@@ -116,17 +116,40 @@ Note:
   rende l'etichetta valida anche altrove.
 - Middleware disponibili per tutti: `security-headers@file`, `compress@file`, `ratelimit@file` (in
   `kit/traefik-dynamic.yml`), `authelia@docker`. Quelli propri di un servizio si dichiarano nelle sue etichette
-  (`traefik.http.middlewares.<nome>...`) e si usano con `@docker`: car-tracking oggi li ha in un file di Traefik
-  proprio, da portare nelle etichette.
+  (`traefik.http.middlewares.<nome>...`) e si usano con `@docker` (es. `ct-inflight@docker` e
+  `ct-tracker-ratelimit@docker` di car-tracking).
 - I nomi dei router (`car-tracking`) devono essere unici su tutto il server.
 - Traefik ignora i container che non sono ancora "healthy": all'avvio, per qualche secondo, nel log può comparire
   `middleware "authelia@docker" does not exist`.
 - Servizi con porte TCP proprie (non HTTP) richiedono un entrypoint in più nel kit: oggi non previsto.
 
-## 3. Applicare
+## 3. Database (se serve)
+
+Un servizio con PostgreSQL può usare il database condiviso: una voce in `databases.toml` (database, account dedicato,
+estensioni) e le variabili del database nel suo `.env`. Vedi [Database condiviso](database.md#collegare-un-servizio).
+
+## 4. Monitoraggio
+
+Con `health` nella dichiarazione Gatus controlla il servizio ogni minuto e, se smette di rispondere, scrive ai
+membri del suo `admin_group` e di `monitoring-admin`. Indirizzo dalla rete `edge` con il nome del container
+(`<progetto>-<servizio>-1`), meglio uno che controlla anche il database del servizio:
+
+```toml
+health = ["http://car-tracking-backend-1:4000/healthz"]
+compose_project = "car-tracking"   # predefinito: l'id del servizio
+```
+
+Con `health` avvisa anche quando un container del progetto compose `compose_project` è non sano (healthcheck, es. un
+backup troppo vecchio) o si riavvia di continuo.
+
+Vedi [Monitoraggio](monitoraggio.md#controllare-un-servizio).
+
+## 5. Applicare
 
 ```bash
 kit/setup.sh                      # configurazione di Authelia rigenerata, gruppi creati, Authelia riavviata
+python3 database/database.py setup   # solo con una voce nuova in databases.toml
+python3 monitoring/monitor.py setup  # solo con health nuovo o cambiato
 docker compose up -d              # nel progetto del servizio
 ```
 
