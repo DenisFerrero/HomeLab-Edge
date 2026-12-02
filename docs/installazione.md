@@ -39,7 +39,8 @@ setup`).
    `.env`;
 2. avvia lldap e crea i gruppi dei servizi;
 3. crea il primo amministratore in tutti i gruppi e in `lldap_admin` e chiede la sua password (invio per
-   impostarla dopo con "Password dimenticata?");
+   impostarla dopo con "Password dimenticata?", consigliato: solo così Authelia ne controlla la forza, vedi
+   [Gruppi e ruoli](gruppi-e-ruoli.md#password));
 4. avvia Traefik, Authelia, lldap e il backup;
 5. stampa dove sono i segreti dei client OpenID Connect da dare ai servizi.
 
@@ -55,8 +56,8 @@ amministratori presi dai gruppi di lldap ([Monitoraggio](monitoraggio.md)).
 Dopo l'avvio:
 
 - `https://AUTH_HOST`: pagina di accesso;
-- `https://USERS_HOST`: utenti e gruppi (solo `lldap_admin`, con passkey; poi l'accesso di lldap con il proprio
-  utente o con `admin`, password in `kit/data/prod/secrets/lldap_admin_password`);
+- `https://USERS_HOST`: utenti e gruppi, solo da casa o dalla VPN (solo `lldap_admin`, con il secondo fattore;
+  poi l'accesso di lldap con il proprio utente o con `admin`, password in `kit/data/prod/secrets/lldap_admin_password`);
 - `docker compose logs -f traefik authelia`: certificati ed errori.
 
 Il primo accesso di ogni utente: password, poi registrazione della passkey con il codice ricevuto per email
@@ -70,6 +71,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
 | `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
 | `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |
+| `ADMIN_NETWORKS` | reti da cui si aprono le pagine di amministrazione (utenti e gruppi, stato dei servizi): predefinite quelle private di casa, VPN e Docker ([Preparazione del server](server.md#pagine-di-amministrazione)) |
 | `<SERVIZIO>_HOST` | indirizzi dei servizi usati nelle dichiarazioni (`TRAVEL_PLANNER_HOST`, `IMMICH_HOST`, `CAR_TRACKING_HOST`) |
 | `ACME_EMAIL` | email per Let's Encrypt (facoltativa) |
 | `EDGE_NAME` | nome mostrato da Authelia e sulle passkey |

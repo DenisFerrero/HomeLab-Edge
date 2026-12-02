@@ -23,7 +23,8 @@ monitoring-sync ──immagine nuova di un container, Gatus fermo──> email (
 
 - `monitoring-admin` è l'`admin_group` del servizio `monitoring` (`services.d/monitoring.toml`): riceve tutto.
   `kit/setup.sh` ci mette il primo amministratore, come in tutti i gruppi.
-- `monitoring` apre la pagina di stato `https://MONITORING_HOST` (dietro Authelia, con passkey).
+- `monitoring` apre la pagina di stato `https://MONITORING_HOST` (solo da casa o dalla VPN, poi Authelia con il
+  secondo fattore).
 - Si cambia chi riceve gli avvisi solo in lldap, aggiungendo o togliendo le persone dai gruppi: entro 5 minuti
   `monitoring-sync` riscrive i destinatari e Gatus li ricarica da sé. Gli avvisi già partiti non si ripetono.
 - Un gruppo senza nessuno (o senza email) passa a `monitoring-admin`; se è vuoto anche quello, gli avvisi vanno a

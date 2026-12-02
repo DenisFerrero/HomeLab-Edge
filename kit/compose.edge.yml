@@ -104,9 +104,14 @@ services:
       - traefik.http.middlewares.authelia.forwardauth.trustForwardHeader=true
       - traefik.http.middlewares.authelia.forwardauth.authResponseHeaders=Remote-User,Remote-Groups,Remote-Email,Remote-Name
       - traefik.http.middlewares.authelia.forwardauth.maxResponseBodySize=1048576
+      # Pagine di amministrazione (utenti e gruppi, stato dei servizi) solo dalla rete di casa e dalla VPN: da Internet
+      # rispondono 403 prima di arrivare ad Authelia. Si guarda l'indirizzo che si collega a Traefik (il router inoltra
+      # la 443 senza proxy), non le intestazioni.
+      - traefik.http.middlewares.admin-networks.ipallowlist.sourcerange=${ADMIN_NETWORKS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
 
-  # Utenti e gruppi. Pagina web su https://USERS_HOST: prima Authelia (solo il gruppo USERS_ADMIN_GROUP, predefinito
-  # lldap_admin, con passkey), poi l'accesso di lldap con il proprio utente (o "admin", password in data/prod/secrets).
+  # Utenti e gruppi. Pagina web su https://USERS_HOST: solo dalla rete di casa e dalla VPN (ADMIN_NETWORKS), poi
+  # Authelia (solo il gruppo USERS_ADMIN_GROUP, predefinito lldap_admin, con il secondo fattore), poi l'accesso di
+  # lldap con il proprio utente (o "admin", password in data/prod/secrets).
   lldap:
     image: lldap/lldap:v0.6.3-alpine
     restart: unless-stopped
@@ -133,7 +138,7 @@ services:
       - traefik.enable=true
       - traefik.http.routers.lldap.rule=Host(`${USERS_HOST:-utenti.${BASE_DOMAIN}}`)
       - traefik.http.routers.lldap.entrypoints=websecure
-      - traefik.http.routers.lldap.middlewares=authelia@docker,security-headers@file
+      - traefik.http.routers.lldap.middlewares=admin-networks@docker,authelia@docker,security-headers@file
       - traefik.http.services.lldap.loadbalancer.server.port=17170
 
   # Ogni notte: copia coerente dei database SQLite di Authelia e lldap e dei segreti in EDGE_BACKUP_DIR, tenuta

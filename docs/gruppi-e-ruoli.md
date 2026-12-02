@@ -19,7 +19,7 @@ amministratore (`FIRST_ADMIN_*`) finisce in tutti.
 | `immich-admin` | chi gestisce Immich (anche in `immich`) | amministratore di Immich (`immich_role`) | Immich non risponde o ha container non sani |
 | `monitoring` | chi deve vedere lo stato dei servizi | pagina di stato `MONITORING_HOST` | - |
 | `monitoring-admin` | chi si occupa del server (almeno una persona, meglio due) | - | **tutti** gli avvisi: servizi, Traefik, Authelia, lldap, database, container di homelab-edge (backup, copia fuori dal server, CrowdSec), dischi, certificati, Gatus fermo; tutti gli aggiornamenti |
-| `lldap_admin` | chi gestisce utenti e gruppi | pagina `USERS_HOST` (dietro Authelia con il secondo fattore) | - |
+| `lldap_admin` | chi gestisce utenti e gruppi | pagina `USERS_HOST` (solo da casa o dalla VPN, poi Authelia con il secondo fattore) | - |
 | `lldap_strict_readonly` | solo l'account `monitoring-reader` | leggere utenti, gruppi ed email senza cambiarli | - |
 
 Le email di "servizio non risponde" e degli aggiornamenti vanno quindi ai membri del gruppo `-admin` del servizio
@@ -53,6 +53,19 @@ servizio durano quanto decide il servizio (Travel Planner: blocco immediato dall
 più tardi dopo `Auth:ReauthenticateAfter`; car-tracking: *Blocca* in Account → Amministrazione, altrimenti dopo
 `OIDC_REAUTH_DAYS`). La sessione di Authelia dura al massimo un giorno (12 ore di
 inattività, un mese con "Ricordami").
+
+## Password
+
+Authelia accetta una password nuova solo se è difficile da indovinare (zxcvbn, punteggio 3 su 4: per esempio tre o
+quattro parole qualsiasi, non nomi, date o sequenze); mentre la si scrive mostra quanto è forte. Vale per le
+password scelte dall'utente con **Password dimenticata?** nella pagina di accesso, che è anche il modo per
+sceglierla la prima volta.
+
+Un nuovo utente si crea quindi in lldap **senza password** (o con una provvisoria lunga e casuale, mai detta a voce):
+l'utente la sceglie da sé con "Password dimenticata?", con il codice ricevuto per email. lldap non controlla la forza
+delle password che imposta l'amministratore.
+
+## Disattivare un utente
 
 Disattivare del tutto un utente: eliminarlo in lldap o cambiargli la password; le sue passkey si cancellano con
 

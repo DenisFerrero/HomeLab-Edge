@@ -33,9 +33,9 @@ services:
       - traefik.enable=true
       - traefik.http.routers.monitoring.rule=Host(`${MONITORING_HOST:-stato.${BASE_DOMAIN}}`)
       - traefik.http.routers.monitoring.entrypoints=websecure
-      # Nessun accesso proprio: Authelia lascia passare solo il gruppo del servizio "monitoring"
-      # (services.d/monitoring.toml).
-      - traefik.http.routers.monitoring.middlewares=authelia@docker,security-headers@file
+      # Solo dalla rete di casa e dalla VPN (admin-networks, kit/compose.edge.yml); nessun accesso proprio: Authelia
+      # lascia passare solo il gruppo del servizio "monitoring" (services.d/monitoring.toml).
+      - traefik.http.routers.monitoring.middlewares=admin-networks@docker,authelia@docker,security-headers@file
       - traefik.http.services.monitoring.loadbalancer.server.port=8080
 
   # Ogni 5 minuti: destinatari degli avvisi dai gruppi di lldap (account di sola lettura), stato dei container

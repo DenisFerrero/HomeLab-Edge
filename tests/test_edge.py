@@ -195,6 +195,7 @@ class BuildConfigTest(unittest.TestCase):
         self.assertIn("immich", clients["immich"]["scopes"])
         self.assertIn("immich_role", config["definitions"]["user_attributes"])
         self.assertFalse(config["totp"]["disable"])
+        self.assertEqual(config["password_policy"], {"zxcvbn": {"enabled": True, "min_score": 3}})
         self.assertFalse(config["webauthn"]["disable"])
         self.assertTrue(self.build(False, TOTP_ENABLED="false")["totp"]["disable"])
 

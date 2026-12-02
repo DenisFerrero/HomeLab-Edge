@@ -44,11 +44,24 @@ Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "06:30";
 ```
 
-I container ripartono da soli (`restart: unless-stopped`). Verifica: `sudo unattended-upgrade --dry-run --debug`
-(nessun errore), e dopo qualche giorno `/var/log/unattended-upgrades/unattended-upgrades.log`.
+I container ripartono da soli (`restart: unless-stopped`).
 
-Docker viene dal suo repository, non da quelli di sicurezza della distribuzione: unattended-upgrades non lo aggiorna.
-Ogni tanto, a mano: `sudo apt update && sudo apt upgrade` (i container ripartono da soli).
+Docker viene dal suo repository, non da quelli di sicurezza della distribuzione: senza altro unattended-upgrades non
+lo aggiornerebbe, e le correzioni di sicurezza del motore dei container resterebbero da installare a mano. Nello
+stesso `/etc/apt/apt.conf.d/52homelab`:
+
+```text
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Docker,label=Docker CE";
+};
+```
+
+L'origine giusta la mostra `apt-cache policy docker-ce` (riga `release o=Docker,...,l=Docker CE`): se è diversa,
+usare quella. Con `live-restore` (sotto, [Rotazione dei log](#rotazione-dei-log)) un aggiornamento di Docker non
+ferma i container.
+
+Verifica: `sudo unattended-upgrade --dry-run --debug` (nessun errore, e tra le origini consentite anche
+`o=Docker,l=Docker CE`), e dopo qualche giorno `/var/log/unattended-upgrades/unattended-upgrades.log`.
 
 ## Accesso SSH
 
@@ -117,11 +130,27 @@ da Traefik e da Authelia: togliere la porta dal suo compose o legarla a `127.0.0
 - Nessun inoltro per la 22 né per altre porte: SSH e tutto il resto passano dalla VPN.
 - Indirizzo del server fisso (prenotazione DHCP sul router), così l'inoltro non si perde.
 - DNS: i sottodomini dei servizi (`AUTH_HOST`, `USERS_HOST`, `MONITORING_HOST`, quelli dei servizi) puntano
-  all'indirizzo pubblico di casa; con un indirizzo pubblico che cambia serve un DNS dinamico.
+  all'indirizzo pubblico di casa; con un indirizzo pubblico che cambia serve un DNS dinamico. `USERS_HOST` e
+  `MONITORING_HOST` rispondono solo da casa e dalla VPN ([sotto](#pagine-di-amministrazione)).
 - Dall'esterno (rete del telefono, non il Wi-Fi di casa) la 22 deve risultare chiusa, la 443 aperta: per esempio
   con `nmap -Pn -p 22,80,443 <indirizzo pubblico>` da un altro computer fuori casa.
 
 Con la VPN di casa attiva, il server si raggiunge come dalla rete di casa: SSH e anche i servizi.
+
+### Pagine di amministrazione
+
+La pagina di utenti e gruppi (`USERS_HOST`) e quella di stato dei servizi (`MONITORING_HOST`) si aprono solo dalla
+rete di casa e dalla VPN (`ADMIN_NETWORKS`, predefinite le reti private): da Internet Traefik risponde 403 prima
+ancora della pagina di accesso. Traefik guarda l'indirizzo da cui arriva la connessione, che è quello vero perché il
+router inoltra la 443 direttamente.
+
+- Da casa con l'indirizzo pubblico (es. `utenti.example.com` dal Wi-Fi): il router di solito presenta il suo
+  indirizzo di casa (privato, va bene). Se risponde 403, il router presenta l'indirizzo pubblico: usare la VPN,
+  oppure un DNS locale che dia l'indirizzo del server.
+- Con IPv6 i computer di casa possono uscire con un indirizzo pubblico: aggiungere il prefisso di casa ad
+  `ADMIN_NETWORKS`, o lasciare la VPN.
+- Prova: dalla rete del telefono (Wi-Fi spento, VPN spenta) `https://USERS_HOST` deve rispondere 403; dalla VPN la
+  pagina di accesso.
 
 ## Docker
 
@@ -157,12 +186,16 @@ Con `json-file`, in `/etc/docker/daemon.json` (se il file c'è già, aggiungere 
   "log-opts": {
     "max-size": "20m",
     "max-file": "5"
-  }
+  },
+  "live-restore": true,
+  "no-new-privileges": true
 }
 ```
 
 Il driver `local` comprime i file vecchi; `docker logs` e `docker compose logs` funzionano come prima (anche per
-CrowdSec, che legge i log di Traefik e Authelia da Docker). Poi:
+CrowdSec, che legge i log di Traefik e Authelia da Docker). `live-restore` lascia girare i container mentre Docker
+si riavvia (aggiornamento automatico, sopra); `no-new-privileges` vale per tutti i container, anche quelli dei
+servizi: un programma nel container non può guadagnare privilegi con i file setuid. Poi:
 
 ```bash
 sudo systemctl restart docker      # i container con restart: unless-stopped ripartono da soli
@@ -223,6 +256,8 @@ non passa i comandi SMART.
 sudo ufw status                                   # 22 solo dalle reti di casa e VPN, 80 e 443
 sudo sshd -T | grep -E 'passwordauth|permitroot'  # no, no
 docker info --format '{{.LoggingDriver}}'         # local (o json-file con max-size)
+docker info --format '{{.LiveRestoreEnabled}}'    # true
+apt-cache policy docker-ce | grep Docker          # origine negli aggiornamenti automatici
 docker ps --format '{{.Names}}\t{{.Ports}}'       # porte pubbliche solo su Traefik
 systemctl list-timers homelab-smart.timer         # prossimo controllo dei dischi
 docker compose exec crowdsec cscli bouncers list  # firewall con "Last API pull" recente

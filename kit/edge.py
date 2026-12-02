@@ -380,6 +380,9 @@ def build_config(env: dict[str, str], services: list[dict], sec: Path, dev: bool
         "cookies": cookies,
     }
     config["regulation"] = {"max_retries": 5, "find_time": "10 minutes", "ban_time": "15 minutes"}
+    # Password nuove (reimpostate da Authelia) solo se difficili da indovinare: zxcvbn stima quanti tentativi servono,
+    # 3 su 4 = "molto difficile" (frasi di più parole, non nomi o date); la pagina mostra la forza mentre si scrive.
+    config["password_policy"] = {"zxcvbn": {"enabled": True, "min_score": 3}}
     config["storage"] = {"encryption_key": secret_file(sec, "storage_encryption_key"), "local": {"path": "/config/db.sqlite3"}}
 
     if dev:
