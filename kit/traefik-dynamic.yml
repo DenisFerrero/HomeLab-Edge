@@ -19,15 +19,21 @@ tls:
 
 http:
   middlewares:
-    # Intestazioni di sicurezza comuni (HSTS anche per i sottodomini).
+    # Intestazioni di sicurezza comuni: HSTS anche per i sottodomini; pagine aperte dentro altri siti (iframe) solo
+    # dallo stesso indirizzo, contro il clickjacking; funzioni del browser che nessun servizio usa spente (fotocamera,
+    # microfono e posizione restano: Travel Planner e car-tracking le chiedono); niente versione del server.
     security-headers:
       headers:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         contentTypeNosniff: true
         referrerPolicy: strict-origin-when-cross-origin
+        customFrameOptionsValue: SAMEORIGIN
+        permissionsPolicy: "accelerometer=(), gyroscope=(), magnetometer=(), payment=(), usb=(), serial=(), bluetooth=(), midi=(), browsing-topics=()"
         customResponseHeaders:
           Server: ""
+          X-Powered-By: ""
+          X-Permitted-Cross-Domain-Policies: none
     # Compressione per i servizi che non comprimono da sé.
     compress:
       compress:
