@@ -15,7 +15,7 @@ Gatus ──3 controlli falliti di fila──> email (SMTP di Authelia) ──> 
 
 | Controlli | Destinatari |
 |---|---|
-| Traefik, Authelia, lldap, database condiviso, container di homelab-edge, spazio su disco | membri di `monitoring-admin` |
+| Traefik, Authelia, lldap, database condiviso, container di homelab-edge, spazio su disco, certificati | membri di `monitoring-admin` |
 | un servizio con `health` (car-tracking, Travel Planner, Immich) e i suoi container | membri del suo `admin_group` (es. `car-tracking-admin`) e di `monitoring-admin` |
 
 - `monitoring-admin` è l'`admin_group` del servizio `monitoring` (`services.d/monitoring.toml`): riceve tutto.
@@ -83,6 +83,39 @@ nell'email). Lo stato dei container lo legge da `docker-proxy`, l'API di Docker 
 e informazioni generali, niente che cambi qualcosa (non il socket di Docker, che equivale a root sul server). Se `monitoring-sync` si ferma,
 dopo 20 minuti senza invii i controlli di homelab-edge falliscono da soli e avvisano `monitoring-admin`.
 
+## Certificati
+
+Il controllo **Certificati** (gruppo homelab-edge, ogni 5 minuti con gli altri di `monitoring-sync`) chiede a Traefik,
+dalla rete `edge`, il certificato di ogni indirizzo pubblico: `AUTH_HOST`, `USERS_HOST` e quelli dei servizi
+dichiarati (`hosts` dei servizi forward-auth come `MONITORING_HOST`, indirizzi `https://` di `redirect_uris`). Lo
+verifica come un browser (catena di Let's Encrypt e nome) e avvisa `monitoring-admin` se:
+
+- Traefik **non ha un certificato** per l'indirizzo e presenta il suo di riserva, autofirmato: nessun router con
+  quell'indirizzo (servizio fermo, etichette sbagliate) o certificato mai rilasciato;
+- il certificato **non è valido** (scaduto, nome sbagliato);
+- **scade entro `MONITORING_CERT_MIN_DAYS` giorni** (14). Traefik lo rinnova 30 giorni prima della scadenza: sotto i
+  14 il rinnovo non riesce da più di due settimane. Le cause tipiche sono DNS che non punta più al server, porta 443
+  non inoltrata dal router (la sfida TLS-ALPN passa da lì) o i limiti di Let's Encrypt; il motivo è nei log di Traefik
+  (`docker compose logs traefik | grep -i acme`).
+
+Quale indirizzo e quanti giorni mancano li mostra la pagina di stato. L'elenco degli indirizzi lo scrive
+`monitor.py setup` (`monitor.py show` lo stampa): si rilancia dopo aver aggiunto un servizio.
+
+## Controllo da fuori
+
+Tutti i controlli partono dal server: non vedono un problema sul percorso da Internet (DNS sbagliato, router che non
+inoltra più la 443, indirizzo pubblico cambiato senza DNS dinamico) finché il certificato non si avvicina alla
+scadenza. Per saperlo subito serve un controllo da un'altra rete: un servizio gratuito di uptime (es. UptimeRobot o
+Better Stack) o un Gatus su un'altra macchina, che apra ogni 5 minuti
+
+```text
+https://<AUTH_HOST>/api/health     risposta 200 con {"status":"OK"}
+```
+
+È la pagina di salute di Authelia: pubblica, senza accesso, e passa da DNS, router, Traefik e certificato. L'avviso
+arriva dal servizio esterno, con la sua email; in homelab-edge non serve altro. Il [battito esterno](#battito-esterno)
+copre l'altro verso: il server spento, o acceso ma che non riesce più a uscire, o Gatus fermo.
+
 ## Battito esterno
 
 Se si spegne tutto il server (corrente, rete, disco pieno) nessuno può mandare l'avviso. `MONITORING_HEARTBEAT_URL`
@@ -92,8 +125,9 @@ spento, Gatus fermo) avvisa il servizio esterno. Impostare lì un periodo di 5 m
 
 ## Limiti
 
-- Controlli dall'interno del server: non provano il percorso da Internet (DNS, router, certificato). Il certificato
-  lo rinnova Traefik; il battito esterno copre il server irraggiungibile.
+- Controlli dall'interno del server: non provano il percorso da Internet (DNS, router) se non quando il certificato
+  si avvicina alla scadenza; per quello il [controllo da fuori](#controllo-da-fuori). Il battito esterno copre il
+  server spento.
 - Gatus non si controlla da solo: lo copre il battito esterno (che parte solo se Gatus risponde).
 - Container senza healthcheck: si vede solo il riavvio continuo, non un errore interno.
 - Le email di Gatus sono in inglese ("Alert triggered" / "Alert resolved"), con la descrizione in italiano.

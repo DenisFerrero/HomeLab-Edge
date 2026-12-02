@@ -18,8 +18,9 @@ Opzioni comuni:
 
 Oltre agli indirizzi health, controlli inviati da monitoring-sync (endpoint esterni di Gatus): per ogni gruppo i
 container del suo progetto compose (campo compose_project della dichiarazione, predefinito l'id del servizio) non sani
-o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi e, con MONITORING_SMART=true, la salute dei
-dischi (data/smart.json, scritto da smart.py sul server).
+o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi, i certificati HTTPS che Traefik presenta per
+gli indirizzi pubblici (validi e lontani dalla scadenza) e, con MONITORING_SMART=true, la salute dei dischi
+(data/smart.json, scritto da smart.py sul server).
 
 File in data/ accanto a questo file: config/ (configurazione di Gatus: endpoints.yaml da setup, alerting.yaml da sync),
 sync.json (gruppi lldap e progetto compose di ogni gruppo di controlli), secrets/lldap_password (account
@@ -30,6 +31,8 @@ import argparse
 import json
 import os
 import secrets
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -52,6 +55,9 @@ INFRA_GROUP = "homelab-edge"
 CONTAINERS = "Container"
 DISKS = "Spazio su disco"
 SMART = "Dischi (SMART)"
+CERTS = "Certificati"
+# Traefik dalla rete edge: i certificati si chiedono a lui con il nome pubblico (SNI), senza uscire dal server.
+TRAEFIK = os.environ.get("MONITORING_TRAEFIK", "traefik:443")
 # Risultato di smart.py (timer di systemd sul server, ogni ora): più vecchio di così, il controllo è fermo.
 SMART_RESULT = DATA / "smart.json"
 SMART_MAX_AGE = 3 * 3600
@@ -240,6 +246,60 @@ def smart_problems() -> list[str]:
     return result.get("problems", [])
 
 
+def public_hosts(env: dict, services: list[dict]) -> list[str]:
+    """Indirizzi pubblici serviti da Traefik: Authelia, lldap e quelli dei servizi (hosts dei forward-auth, indirizzi
+    https di redirect_uris; non quelli delle app, es. app.immich:///)."""
+    hosts = [env["AUTH_HOST"], env["USERS_HOST"]]
+    for s in services:
+        hosts += s.get("hosts", [])
+        hosts += [urllib.parse.urlsplit(u).hostname or "" for u in s.get("redirect_uris", []) if u.startswith("https://")]
+    unique: list[str] = []
+    for host in hosts:
+        host = host.split(":")[0].strip().lower()
+        if host and host not in unique:
+            unique.append(host)
+    return unique
+
+
+def peer_certificate(host: str, address: str) -> dict:
+    """Certificato che Traefik presenta per host, verificato come farebbe un browser (catena e nome)."""
+    name, _, port = address.rpartition(":")
+    context = ssl.create_default_context()
+    with socket.create_connection((name, int(port)), timeout=10) as sock:
+        with context.wrap_socket(sock, server_hostname=host) as tls:
+            return tls.getpeercert()
+
+
+def cert_problems(hosts: list[str], min_days: int, fetch=peer_certificate, now: float | None = None) -> list[str]:
+    """Certificati non validi o in scadenza. Traefik li rinnova 30 giorni prima della scadenza: sotto min_days il
+    rinnovo non riesce da settimane (DNS, porta 443 chiusa dal router, limiti di Let's Encrypt)."""
+    now = time.time() if now is None else now
+    problems = []
+    for host in hosts:
+        try:
+            cert = fetch(host, TRAEFIK)
+        except ssl.SSLCertVerificationError as e:
+            if e.verify_code == 18:
+                # Certificato autofirmato: quello di riserva di Traefik, che non ne ha uno per questo nome (nessun
+                # router con questo indirizzo, o Let's Encrypt non l'ha mai rilasciato).
+                problems.append(f"{host}: Traefik non ha un certificato per questo indirizzo")
+            else:
+                problems.append(f"{host}: certificato non valido ({e.verify_message})")
+            continue
+        except ssl.SSLError as e:
+            problems.append(f"{host}: Traefik non presenta un certificato ({e.reason or e})")
+            continue
+        except OSError as e:
+            problems.append(f"{host}: Traefik non raggiungibile ({e})")
+            continue
+        expires = ssl.cert_time_to_seconds(cert["notAfter"])
+        days = int((expires - now) // 86400)
+        if days < min_days:
+            date = time.strftime("%d/%m/%Y", time.gmtime(expires))
+            problems.append(f"{host}: scaduto il {date}" if expires <= now else f"{host}: scade il {date} (tra {days} giorni)")
+    return problems
+
+
 def push(gatus: str, token: str, group: str, name: str, problems: list[str]) -> None:
     params = {"success": "false" if problems else "true"}
     if problems:
@@ -259,6 +319,9 @@ def report(gatus: str, docker: str, plan_data: dict) -> None:
     push(gatus, token, INFRA_GROUP, DISKS, disks)
     if plan_data.get("smart"):
         push(gatus, token, INFRA_GROUP, SMART, smart_problems())
+    certificates = plan_data.get("certificates")
+    if certificates:
+        push(gatus, token, INFRA_GROUP, CERTS, cert_problems(certificates["hosts"], certificates["min_days"]))
     try:
         with urllib.request.urlopen(f"{docker}/containers/json?all=1", timeout=15) as response:
             containers = json.loads(response.read())
@@ -311,13 +374,20 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
     if smart:
         external += external_endpoint(SMART, INFRA_GROUP, token, True,
                                       "Un disco del server si sta guastando o il controllo SMART è fermo." + page)
+    hosts = public_hosts(env, list(services.values()))
+    min_days = int(env.get("MONITORING_CERT_MIN_DAYS") or 14)
+    external += external_endpoint(CERTS, INFRA_GROUP, token, True,
+                                  f"Certificato HTTPS non valido o che scade entro {min_days} giorni: Traefik non riesce"
+                                  " a rinnovarlo da Let's Encrypt (DNS, porta 443, log di Traefik)." + page)
     recipients = {"default": [admin], "groups": {}, "smart": smart,
+                  "certificates": {"hosts": hosts, "min_days": min_days},
                   "projects": {INFRA_GROUP: env.get("COMPOSE_PROJECT_NAME") or "homelab-edge"}}
     checks = [(INFRA_GROUP, name, url) for name, url in INFRA]
     checks += [(INFRA_GROUP, CONTAINERS, f"container del progetto {recipients['projects'][INFRA_GROUP]}"),
                (INFRA_GROUP, DISKS, "dischi di homelab-edge e di Docker")]
     if smart:
         checks.append((INFRA_GROUP, SMART, "data/smart.json (monitoring/smart.py, ogni ora)"))
+    checks.append((INFRA_GROUP, CERTS, ", ".join(hosts)))
     for sid, (path, spec) in found.items():
         urls = spec.get("health", [])
         if isinstance(urls, str):
