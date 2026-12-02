@@ -13,6 +13,9 @@ KEEP_DAILY="${OFFSITE_KEEP_DAILY:-7}"
 KEEP_WEEKLY="${OFFSITE_KEEP_WEEKLY:-4}"
 KEEP_MONTHLY="${OFFSITE_KEEP_MONTHLY:-12}"
 CHECK_SUBSET="${OFFSITE_CHECK_SUBSET:-2%}"
+# false: il server aggiunge copie e basta, la pulizia delle vecchie la fa la destinazione (rest-server in sola
+# aggiunta, docs/backup-offsite.md#copia-non-cancellabile-dal-server).
+PRUNE="${OFFSITE_PRUNE:-true}"
 HOST=homelab
 
 log() { echo "$(date -Iseconds) $*"; }
@@ -52,8 +55,12 @@ copy() {
   restic unlock || return 1
   restic backup --host "$HOST" --tag nightly --files-from-verbatim "$list" || return 1
   rm -f "$list"
-  restic forget --host "$HOST" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" \
-    --keep-monthly "$KEEP_MONTHLY" --prune || return 1
+  if [ "$PRUNE" = "true" ]; then
+    restic forget --host "$HOST" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" \
+      --keep-monthly "$KEEP_MONTHLY" --prune || return 1
+  else
+    log "Copie vecchie non cancellate dal server (OFFSITE_PRUNE=false): le toglie la destinazione."
+  fi
   # Ogni giorno una parte diversa dei dati riletta dalla destinazione: i file rovinati si scoprono prima di servirli.
   restic check --read-data-subset="$CHECK_SUBSET" || return 1
   # Una cartella dichiarata che manca è un errore anche se il resto è copiato: un servizio senza copia.

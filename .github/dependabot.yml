@@ -1,0 +1,40 @@
+# Avviso di nuove versioni (docs/aggiornamenti.md#versioni-nuove): ogni lunedì Dependabot confronta le immagini
+# fissate nei compose (Traefik, Authelia, lldap, database, Gatus, CrowdSec, restic, Watchtower, Python, Mailpit) e le
+# azioni dei workflow con le ultime pubblicate, e apre una pull request per ogni gruppo; GitHub la segnala per email.
+# Niente si aggiorna sul server finché la pull request non è unita e il server non fa git pull (docs/installazione.md).
+# La versione di Authelia usata da kit/edge.py per chiavi e hash viene da kit/compose.edge.yml: basta la pull request.
+version: 2
+updates:
+  - package-ecosystem: docker-compose
+    directories:
+      - "/kit"
+      - "/database"
+      - "/monitoring"
+      - "/offsite"
+      - "/security"
+      - "/updates"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    # Il database a parte: ha una procedura sua (docs/database.md#aggiornare-limmagine) e la stessa versione di
+    # TimescaleDB deve arrivare anche in car-tracking.
+    groups:
+      ingresso-e-servizi:
+        patterns: ["*"]
+        exclude-patterns: ["timescale/*"]
+    commit-message:
+      prefix: "Immagini"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    groups:
+      azioni:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
