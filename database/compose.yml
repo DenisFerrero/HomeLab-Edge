@@ -7,6 +7,7 @@
 #
 # Immagine timescaledb-ha (Ubuntu, amd64 e arm64): PostgreSQL 17 con TimescaleDB (car-tracking), PostGIS (Travel
 # Planner) e le versioni precedenti di TimescaleDB, per ripristinare i dump fatti con un'immagine più vecchia.
+# Backup di ogni database nella cartella backups/ (servizio database-backup), ripristino con database.py restore.
 
 services:
   database:
@@ -40,6 +41,57 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  # Backup notturno di ogni database (pg_dump -Fc) in backups/<database>, controllo di integrità settimanale
+  # (pg_amcheck). Stessa immagine del database: pg_dump e pg_restore della stessa versione. Guida:
+  # docs/backup-database.md.
+  database-backup:
+    image: timescale/timescaledb-ha:pg17.12-ts2.32.2
+    restart: unless-stopped
+    entrypoint: ["sh", "/scripts/backup.sh"]
+    # Come root, solo con la capacità di superare i permessi dei file: scrive in backups/ (di chi ha lanciato
+    # database.py setup) qualunque sia il suo utente sul server. File system in sola lettura.
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      PGHOST: homelab-db
+      PGUSER: postgres
+      HOME: /tmp
+      DATABASE_BACKUP_TIME: ${DATABASE_BACKUP_TIME:-03:30}
+      DATABASE_BACKUP_KEEP_DAILY: ${DATABASE_BACKUP_KEEP_DAILY:-7}
+      DATABASE_BACKUP_KEEP_WEEKLY: ${DATABASE_BACKUP_KEEP_WEEKLY:-4}
+      DATABASE_BACKUP_KEEP_MONTHLY: ${DATABASE_BACKUP_KEEP_MONTHLY:-6}
+      DATABASE_CHECK_DAY: ${DATABASE_CHECK_DAY:-7}
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - ./backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+      # Elenco dei database scritto da database.py setup (da databases.toml).
+      - ./data/databases.list:/config/databases.list:ro
+      # Password del superutente come file: nell'ambiente del container la vedrebbe chi legge i container dal proxy
+      # di Docker.
+      - ./data/secrets/postgres_password:/run/secrets/postgres_password:ro
+    networks:
+      - homelab-db
+    depends_on:
+      database:
+        condition: service_healthy
+    # Non sano se un database non ha un backup riuscito nelle ultime 26 ore.
+    healthcheck:
+      test: ["CMD", "sh", "/scripts/backup.sh", "health"]
+      interval: 15m
+      timeout: 30s
+      retries: 1
+      start_period: 6h
+      start_interval: 1m
 
 volumes:
   # Volume Docker, non una cartella: i dati sono dell'utente postgres dell'immagine (uid 1000).

@@ -1,0 +1,12 @@
+# Database per i test del monitoraggio: legati a un servizio con controlli (esempio), a uno senza (monitoring), a uno
+# non dichiarato e a nessuno.
+[databases.esempio]
+service = "esempio"
+
+[databases.statistiche]
+service = "monitoring"
+
+[databases.orfano]
+service = "non-dichiarato"
+
+[databases.altro]

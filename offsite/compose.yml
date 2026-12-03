@@ -1,5 +1,6 @@
 # Copia dei backup fuori dal server (restic): ogni notte, dopo i backup dei servizi, le cartelle dei backup di
-# homelab-edge (Authelia e lldap) e dei servizi (campo backup delle dichiarazioni) vanno cifrate e deduplicate verso
+# homelab-edge (Authelia e lldap, database condivisi) e dei servizi (campo backup delle dichiarazioni) vanno cifrate e
+# deduplicate verso
 # OFFSITE_REPOSITORY. Restic scrive direttamente su SFTP (Hetzner Storage Box, un altro computer), S3 (Backblaze B2,
 # Wasabi, ...), Backblaze B2 e rest-server.
 # Spento finché non si sceglie la destinazione: profilo "offsite" in COMPOSE_PROFILES.
@@ -35,16 +36,13 @@ services:
       OFFSITE_KEEP_MONTHLY: ${OFFSITE_KEEP_MONTHLY:-12}
       OFFSITE_PRUNE: ${OFFSITE_PRUNE:-true}
       OFFSITE_CHECK_SUBSET: ${OFFSITE_CHECK_SUBSET:-2%}
-      # Credenziali per le destinazioni S3 (anche Backblaze B2 con l'API S3) e B2.
-      AWS_ACCESS_KEY_ID: ${OFFSITE_AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${OFFSITE_AWS_SECRET_ACCESS_KEY:-}
-      B2_ACCOUNT_ID: ${OFFSITE_B2_ACCOUNT_ID:-}
-      B2_ACCOUNT_KEY: ${OFFSITE_B2_ACCOUNT_KEY:-}
     volumes:
       - ./offsite.sh:/app/offsite.sh:ro
-      # Cartelle da copiare (offsite.py setup) e password del repository (generata da setup).
+      # Cartelle da copiare (offsite.py setup); password del repository (generata da setup) e credenziali delle
+      # destinazioni S3 e B2 (OFFSITE_* del .env), come file: nell'ambiente del container le vedrebbe chi legge i
+      # container dal proxy di Docker.
       - ./data/paths:/app/paths:ro
-      - ./data/secrets/restic_password:/run/secrets/restic_password:ro
+      - ./data/secrets:/run/secrets:ro
       # Destinazione SFTP: chiave e known_hosts (offsite.py setup crea la cartella).
       - ./data/ssh:/root/.ssh:ro
       - ./data/status:/status

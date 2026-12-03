@@ -17,7 +17,9 @@ Oltre agli indirizzi health, controlli inviati da monitoring-sync (endpoint este
 container del suo progetto compose (campo compose_project della dichiarazione, predefinito l'id del servizio) non sani
 o in riavvio continuo, per homelab-edge anche lo spazio libero sui dischi, i certificati HTTPS che Traefik presenta per
 gli indirizzi pubblici (validi e lontani dalla scadenza) e, con MONITORING_SMART=true, la salute dei dischi
-(data/smart.json, scritto da smart.py sul server).
+(data/smart.json, scritto da smart.py sul server). Per ogni database di databases.toml l'esito del backup notturno e
+del controllo di integrità (database/backups/<database>/last-backup.json e last-check.json), nel gruppo del servizio
+del campo service: l'email va ai suoi amministratori e a quelli del monitoraggio.
 
 monitoring-sync manda anche due email da sé, con il server di posta di Authelia (SMTP_*): quando un container con
 l'etichetta di Watchtower cambia immagine (aggiornamento notturno o a mano), agli stessi destinatari degli avvisi del
@@ -27,8 +29,9 @@ controlla Gatus).
 File in data/ accanto a questo file: config/ (configurazione di Gatus: endpoints.yaml da setup, alerting.yaml da sync),
 sync.json (gruppi lldap, progetto compose e nome di ogni gruppo di controlli), updates.json (immagine dei container
 aggiornati da Watchtower, per riconoscere gli aggiornamenti), secrets/lldap_password (account
-monitoring-reader, nel gruppo lldap_strict_readonly: legge utenti e gruppi, non cambia nulla) e secrets/push_token
-(per inviare a Gatus i controlli esterni). setup si può rilanciare dopo ogni modifica ai servizi o al .env.
+monitoring-reader, nel gruppo lldap_strict_readonly: legge utenti e gruppi, non cambia nulla), secrets/push_token
+(per inviare a Gatus i controlli esterni) e secrets/smtp_password (SMTP_PASSWORD del .env: ai container arriva come
+file, mai come variabile d'ambiente). setup si può rilanciare dopo ogni modifica ai servizi o al .env.
 """
 import argparse
 import json
@@ -43,6 +46,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
@@ -55,6 +59,7 @@ CONFIG = DATA / "config"
 SYNC = DATA / "sync.json"
 PASSWORD = DATA / "secrets" / "lldap_password"
 PUSH_TOKEN = DATA / "secrets" / "push_token"
+SMTP_PASSWORD = DATA / "secrets" / "smtp_password"
 UPDATES = DATA / "updates.json"
 # Etichetta dei container che Watchtower aggiorna da solo (updates/compose.yml).
 WATCHTOWER_LABEL = "com.centurylinklabs.watchtower.enable"
@@ -72,6 +77,12 @@ TRAEFIK = os.environ.get("MONITORING_TRAEFIK", "traefik:443")
 # Risultato di smart.py (timer di systemd sul server, ogni ora): più vecchio di così, il controllo è fermo.
 SMART_RESULT = DATA / "smart.json"
 SMART_MAX_AGE = 3 * 3600
+# Esiti dei backup dei database condivisi (database/backups, nel container montata in sola lettura): un backup al
+# giorno (fermo dopo 26 ore, come il controllo di salute di database-backup), un controllo di integrità a settimana.
+DATABASE_BACKUPS = Path(os.environ.get("DATABASE_BACKUPS", ROOT / "database" / "backups"))
+DATABASE_BACKUP = "Backup del database {}"
+BACKUP_MAX_AGE = 26 * 3600
+CHECK_MAX_AGE = 8 * 86400
 # Dischi visti dal container monitoring-sync: percorso, descrizione (stesso disco contato una volta).
 DISK_PATHS = [("/data", "cartella di homelab-edge"), ("/disks/docker", "dati di Docker"), ("/disks/extra", None)]
 # Controlli dell'ingresso e del database condiviso, sempre presenti: nome, indirizzo sulla rete edge o homelab-db.
@@ -122,30 +133,37 @@ def q(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def write_if_changed(path: Path, text: str) -> bool:
+def write_if_changed(path: Path, text: str, mode: int | None = None) -> bool:
     """Gatus ricarica la configurazione quando un file cambia: si riscrive solo se il contenuto è diverso."""
     if path.exists() and path.read_text(encoding="utf-8") == text:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
+    if mode is not None:
+        tmp.chmod(mode)
     tmp.replace(path)
     return True
 
 
-def alerting_yaml(plan: dict, emails: dict[str, set[str]], fallback: str, insecure: bool) -> tuple[str, dict]:
+def alerting_yaml(plan: dict, emails: dict[str, set[str]], fallback: str, insecure: bool,
+                  password: str = "") -> tuple[str, dict]:
     """alerting.yaml e destinatari di ogni gruppo di controlli. Un gruppo lldap vuoto (o inesistente) passa agli
     amministratori del monitoraggio; se anche quelli mancano, all'indirizzo fallback (mai nessun destinatario: Gatus
-    scarterebbe la configurazione)."""
+    scarterebbe la configurazione). La password del server di posta sta nel file (scritto solo da monitoring-sync,
+    leggibile solo da root): Gatus non legge segreti da file, e nell'ambiente del container la vedrebbe chi legge i
+    container dal proxy di Docker."""
     def resolve(groups: list[str]) -> list[str]:
         return sorted(set().union(*(emails.get(g, set()) for g in groups)))
 
     default = resolve(plan["default"]) or [fallback]
     resolved = {"(predefiniti)": default}
     lines = [HEADER.format("sincronizzazione da lldap (monitoring-sync)"),
-             "# SMTP_* dal .env, sostituite da Gatus all'avvio: nessuna password in questo file.",
+             "# SMTP_* dal .env, sostituite da Gatus all'avvio; la password da data/secrets/smtp_password.",
              "alerting:", "  email:",
-             '    from: "${SMTP_FROM}"', '    username: "${SMTP_USERNAME}"', '    password: "${SMTP_PASSWORD}"',
+             '    from: "${SMTP_FROM}"', '    username: "${SMTP_USERNAME}"',
+             # Gatus sostituisce le variabili anche qui: $$ è un $ vero.
+             f"    password: {q(password.replace('$', '$$'))}",
              '    host: "${SMTP_HOST}"', "    port: ${SMTP_PORT}"]
     if insecure:
         lines += ["    client:", "      insecure: true"]
@@ -311,6 +329,49 @@ def cert_problems(hosts: list[str], min_days: int, fetch=peer_certificate, now: 
     return problems
 
 
+def read_status(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": f"{path.name} illeggibile ({e})"}
+
+
+def status_age(status: dict, now: float) -> tuple[float, str]:
+    """Secondi trascorsi dall'esito e sua data leggibile (un orario illeggibile conta come vecchissimo)."""
+    try:
+        when = datetime.fromisoformat(status["time"])
+    except (KeyError, TypeError, ValueError):
+        return float("inf"), "?"
+    return now - when.timestamp(), when.strftime("%d/%m/%Y %H:%M")
+
+
+def database_problems(name: str, check_day: str, base: Path | None = None, now: float | None = None) -> list[str]:
+    """Backup notturno non riuscito o fermo, controllo di integrità non riuscito o fermo (con DATABASE_CHECK_DAY=off
+    non conta). Un controllo mai fatto non è un problema: il primo arriva entro una settimana."""
+    folder = (base or DATABASE_BACKUPS) / name
+    now = time.time() if now is None else now
+    problems = []
+    backup = read_status(folder / "last-backup.json")
+    if backup is None:
+        problems.append("nessun backup ancora: docker compose ps database-backup")
+    else:
+        age, when = status_age(backup, now)
+        if not backup.get("ok"):
+            problems.append(f"backup del {when} non riuscito: {backup.get('error') or '?'}")
+        elif age > BACKUP_MAX_AGE:
+            problems.append(f"ultimo backup del {when}: database-backup fermo?")
+    check = read_status(folder / "last-check.json") if check_day != "off" else None
+    if check is not None:
+        age, when = status_age(check, now)
+        if not check.get("ok"):
+            problems.append(f"controllo di integrità del {when} non riuscito: {check.get('error') or '?'}")
+        elif age > CHECK_MAX_AGE:
+            problems.append(f"ultimo controllo di integrità del {when}: database-backup fermo?")
+    return problems
+
+
 def push(gatus: str, token: str, group: str, name: str, problems: list[str]) -> None:
     params = {"success": "false" if problems else "true"}
     if problems:
@@ -334,6 +395,9 @@ def report(gatus: str, docker: str, plan_data: dict) -> list[dict] | None:
     certificates = plan_data.get("certificates")
     if certificates:
         push(gatus, token, INFRA_GROUP, CERTS, cert_problems(certificates["hosts"], certificates["min_days"]))
+    for name, group in plan_data.get("databases", {}).items():
+        push(gatus, token, group, DATABASE_BACKUP.format(name),
+             database_problems(name, plan_data.get("database_check_day", "7")))
     try:
         with urllib.request.urlopen(f"{docker}/containers/json?all=1", timeout=15) as response:
             containers = json.loads(response.read())
@@ -347,6 +411,13 @@ def report(gatus: str, docker: str, plan_data: dict) -> list[dict] | None:
 
 
 # --- email di monitoring-sync (aggiornamenti, Gatus fermo) ------------------------------------------------------------
+
+def smtp_password() -> str:
+    try:
+        return SMTP_PASSWORD.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
 
 def send_mail(to: list[str], subject: str, body: str) -> None:
     """Email con il server di posta di Authelia (SMTP_* del .env): 465 TLS implicito, altrimenti STARTTLS, salvo
@@ -367,7 +438,7 @@ def send_mail(to: list[str], subject: str, body: str) -> None:
         if port != 465 and env.get("SMTP_TLS", "true").lower() != "false":
             smtp.starttls(context=context)
         if env.get("SMTP_USERNAME"):
-            smtp.login(env["SMTP_USERNAME"], env.get("SMTP_PASSWORD", ""))
+            smtp.login(env["SMTP_USERNAME"], smtp_password())
         smtp.send_message(message)
 
 
@@ -489,6 +560,16 @@ def load_kit():
     return edge
 
 
+def load_databases(args) -> list[dict]:
+    """Database di databases.toml (stesse regole di database.py); nessuno se il file non c'è."""
+    path = Path(getattr(args, "databases", None) or ROOT / "databases.toml")
+    if not path.exists():
+        return []
+    sys.path.insert(0, str(ROOT / "database"))
+    import database  # noqa: E402  (database/database.py)
+    return database.load(path)
+
+
 def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
     """Impostazioni, destinatari e progetto compose per gruppo (sync.json) e testo di endpoints.yaml."""
     edge = load_kit()
@@ -557,6 +638,21 @@ def plan(args, token: str = "") -> tuple[dict, dict, list[str], dict]:
                                       f"Container di {service['name']} non sani o in riavvio continuo (backup compresi)."
                                       + page)
         checks.append((sid, CONTAINERS, f"container del progetto {project}"))
+    # Backup dei database: nel gruppo del servizio (campo service di databases.toml), altrimenti in homelab-edge.
+    check_day = (env.get("DATABASE_CHECK_DAY") or "7").strip().lower()
+    recipients["databases"], recipients["database_check_day"] = {}, check_day
+    for db in load_databases(args):
+        sid = db["service"] if db["service"] in services else INFRA_GROUP
+        if sid != INFRA_GROUP:
+            admins = (services[sid]["admin_group"], admin)
+            recipients["groups"].setdefault(sid, list(dict.fromkeys(g for g in admins if g)))
+            recipients["names"].setdefault(sid, services[sid]["name"])
+        name = DATABASE_BACKUP.format(db["name"])
+        external += external_endpoint(name, sid, token, False,
+                                      f"Backup notturno o controllo di integrità del database {db['name']} non riuscito"
+                                      " o fermo (database-backup, docs/backup-database.md)." + page)
+        recipients["databases"][db["name"]] = sid
+        checks.append((sid, name, f"database/backups/{db['name']}"))
     return env, recipients, checks, {"endpoints.yaml": "\n".join(lines + external) + "\n"}
 
 
@@ -624,11 +720,13 @@ def ensure_reader(args, env: dict, base: str, password: str) -> None:
                    check=True, capture_output=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
 
 
-def sync_once(base: str, fallback: str, insecure: bool, quiet: bool = False) -> dict:
+def sync_once(base: str, fallback: str, insecure: bool, write: bool = True) -> dict:
+    """Destinatari da lldap. alerting.yaml (con la password del server di posta) lo scrive solo monitoring-sync, come
+    root e leggibile solo da root: lo legge Gatus, che gira come root ma senza capacità."""
     plan_data = json.loads(SYNC.read_text(encoding="utf-8"))
     text, resolved = alerting_yaml(plan_data, group_emails(base, PASSWORD.read_text(encoding="utf-8").strip()),
-                                   fallback, insecure)
-    if write_if_changed(CONFIG / "alerting.yaml", text) and not quiet:
+                                   fallback, insecure, smtp_password())
+    if write and write_if_changed(CONFIG / "alerting.yaml", text, 0o600):
         print("Destinatari aggiornati: " + "; ".join(f"{g} -> {', '.join(to)}" for g, to in resolved.items()), flush=True)
     return resolved
 
@@ -642,13 +740,17 @@ def cmd_setup(args) -> None:
     for name, text in files.items():
         write_if_changed(CONFIG / name, text)
     write_if_changed(SYNC, json.dumps(recipients, indent=2) + "\n")
+    write_if_changed(SMTP_PASSWORD, env.get("SMTP_PASSWORD", ""), 0o600)
     password = secret(PASSWORD)
     base = "http://127.0.0.1:17170"
     ensure_reader(args, env, base, password)
-    resolved = sync_once(base, env["SMTP_FROM"], env.get("SMTP_TLS", "true").lower() == "false", quiet=True)
+    resolved = sync_once(base, env["SMTP_FROM"], env.get("SMTP_TLS", "true").lower() == "false", write=False)
     if not args.no_start:
-        subprocess.run([*compose_cmd(args, Path(env["_ENV_FILE"])), "up", "-d", "gatus", "monitoring-sync"],
-                       check=True, env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
+        compose = compose_cmd(args, Path(env["_ENV_FILE"]))
+        run_env = dict(os.environ, MSYS2_ARG_CONV_EXCL="*")
+        subprocess.run([*compose, "up", "-d", "gatus", "monitoring-sync"], check=True, env=run_env)
+        # Destinatari, password e controlli nuovi subito (alerting.yaml lo scrive monitoring-sync all'avvio).
+        subprocess.run([*compose, "restart", "monitoring-sync"], check=True, env=run_env)
     print(f"Monitoraggio pronto: https://{env.get('MONITORING_HOST') or 'stato.' + env['BASE_DOMAIN']}")
     print_plan(checks, resolved)
     check_logs()

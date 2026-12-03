@@ -574,6 +574,12 @@ def cmd_config(args) -> None:
     if not args.dev:
         # Filtro AppSec di CrowdSec: chiave condivisa da Traefik (plugin) e CrowdSec (bouncer "traefik"), plugin locale.
         hex_secret(sec, "crowdsec_appsec_key")
+        # Chiave del firewall bouncer del server (CROWDSEC_BOUNCER_KEY): a CrowdSec come file, mai nell'ambiente del
+        # container (lo vedrebbe chi legge i container dal proxy di Docker). Vuota: nessun bouncer registrato.
+        bouncer = sec / "crowdsec_bouncer_key"
+        if bouncer.is_dir() and not any(bouncer.iterdir()):
+            bouncer.rmdir()
+        bouncer.write_text(env.get("CROWDSEC_BOUNCER_KEY", "").strip(), encoding="utf-8")
         traefik_plugin(data)
         # Segreti chiusi agli altri utenti. lldap (che non gira come root) legge i suoi da una cartella a parte, copiati
         # da qui a ogni preparazione: montare singoli file dà problemi con Docker Desktop.
@@ -585,6 +591,10 @@ def cmd_config(args) -> None:
         for path in sec.glob("oidc_client_*"):
             if "." not in path.name:
                 path.chmod(0o644)
+        # Lo stesso per le chiavi di CrowdSec: Traefik e CrowdSec girano come root ma senza capacità, e un file 600 di
+        # un altro utente non lo leggerebbero.
+        for name in ("crowdsec_appsec_key", "crowdsec_bouncer_key"):
+            (sec / name).chmod(0o644)
         lldap_sec = data / "lldap-secrets"
         lldap_sec.mkdir(exist_ok=True)
         lldap_sec.chmod(0o755)
