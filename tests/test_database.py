@@ -23,10 +23,12 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(found["travelplanner"]["extensions"], ["postgis"])
         self.assertEqual(found["travelplanner"]["service"], "travel-planner")
         self.assertEqual(found["car_tracking"]["service"], "car-tracking")
+        self.assertEqual(found["car_tracking"]["exclude_data"], ["opencellid_cells", "opencellid_imports"])
+        self.assertEqual(found["travelplanner"]["exclude_data"], [])
 
     def test_defaults(self):
         [db] = load("[databases.uno]\n")
-        self.assertEqual(db, {"name": "uno", "owner": "uno", "extensions": [], "service": None})
+        self.assertEqual(db, {"name": "uno", "owner": "uno", "extensions": [], "service": None, "exclude_data": []})
 
     def test_rejected(self):
         for text in ['[databases.Uno]\n',
@@ -34,7 +36,10 @@ class LoadTest(unittest.TestCase):
                      '[databases.uno]\nextensions = ["pg-trgm"]\n',
                      '[databases.uno]\nowner = "x"\n[databases.due]\nowner = "x"\n',
                      '[databases.uno]\nservice = "Uno Servizio"\n',
-                     '[databases.uno]\nservizio = "uno"\n']:
+                     '[databases.uno]\nservizio = "uno"\n',
+                     '[databases.uno]\nexclude_data = "celle"\n',
+                     '[databases.uno]\nexclude_data = ["public.celle"]\n',
+                     '[databases.uno]\nexclude_data = ["celle; DROP"]\n']:
             with self.subTest(text=text), self.assertRaises(SystemExit):
                 load(text)
 
@@ -115,6 +120,14 @@ class ListTest(unittest.TestCase):
                 self.assertTrue((folder / "backups").is_dir())
                 self.assertFalse(database.write_list(databases))
                 self.assertTrue(database.write_list(databases[:1]))
+
+    def test_excluded_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with mock.patch.object(database, "LIST", folder / "databases.list"), \
+                    mock.patch.object(database, "BACKUPS", folder / "backups"):
+                database.write_list(load('[databases.uno]\nexclude_data = ["celle", "importi"]\n[databases.due]\n'))
+                self.assertEqual((folder / "databases.list").read_bytes(), b"uno celle importi\ndue\n")
 
 
 if __name__ == "__main__":

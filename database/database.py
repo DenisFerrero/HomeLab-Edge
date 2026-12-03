@@ -38,7 +38,7 @@ BACKUPS = HERE / "backups"
 NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 # Id dei servizi nelle dichiarazioni di homelab-edge (services.toml).
 SERVICE = re.compile(r"[a-z0-9][a-z0-9-]*")
-FIELDS = {"owner", "extensions", "service"}
+FIELDS = {"owner", "extensions", "service", "exclude_data"}
 
 
 def load(path: Path) -> list[dict]:
@@ -66,7 +66,11 @@ def load(path: Path) -> list[dict]:
         service = spec.get("service")
         if service is not None and (not isinstance(service, str) or not SERVICE.fullmatch(service)):
             sys.exit(f"{path} [databases.{name}]: service {service!r} non è l'id di un servizio")
-        found.append({"name": name, "owner": owner, "extensions": extensions, "service": service})
+        exclude = spec.get("exclude_data", [])
+        if not isinstance(exclude, list) or not all(isinstance(t, str) and NAME.fullmatch(t) for t in exclude):
+            sys.exit(f"{path} [databases.{name}]: exclude_data {exclude!r} non è un elenco di nomi di tabelle")
+        found.append({"name": name, "owner": owner, "extensions": extensions, "service": service,
+                      "exclude_data": exclude})
     owners = [d["owner"] for d in found]
     if len(set(owners)) != len(owners):
         sys.exit(f"{path}: ogni database ha il suo account (un account in due database li aprirebbe entrambi)")
@@ -192,10 +196,10 @@ def psql(base: list[str], text: str) -> None:
 
 
 def write_list(databases: list[dict]) -> bool:
-    """Database di cui database-backup fa il backup (montato nel container: righe Linux anche da Windows). Vero se
-    l'elenco è cambiato."""
+    """Database di cui database-backup fa il backup, uno per riga con le tabelle di exclude_data (montato nel
+    container: righe Linux anche da Windows). Vero se l'elenco è cambiato."""
     LIST.parent.mkdir(parents=True, exist_ok=True)
-    text = "".join(d["name"] + "\n" for d in databases)
+    text = "".join(" ".join([d["name"], *d["exclude_data"]]) + "\n" for d in databases)
     changed = not LIST.is_file() or LIST.read_text(encoding="utf-8") != text
     if changed:
         # Riscritto sul posto (stesso file): il container, che lo monta da solo, vede subito il nuovo contenuto.

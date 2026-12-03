@@ -10,8 +10,8 @@
 #   backup.sh restore-data DATABASE FILE
 #                               carica un dump in un database già preparato (lo usa database.py restore)
 #
-# Database: le righe di /config/databases.list (le scrive database.py setup da databases.toml). Per ognuno, in
-# /backups/<database>/:
+# Database: le righe di /config/databases.list (le scrive database.py setup da databases.toml): il nome, poi le
+# tabelle di exclude_data, salvate senza dati (pg_dump --exclude-table-data). Per ognuno, in /backups/<database>/:
 #   daily/<database>-AAAAMMGG-HHMMSS.dump   pg_dump -Fc, ultimi DATABASE_BACKUP_KEEP_DAILY
 #   weekly/   copia del lunedì, ultime DATABASE_BACKUP_KEEP_WEEKLY
 #   monthly/  copia del giorno 1, ultime DATABASE_BACKUP_KEEP_MONTHLY
@@ -61,9 +61,19 @@ if [ -f /run/secrets/postgres_password ]; then
   export PGPASSWORD
 fi
 
-databases() {
+# Righe valide dell'elenco: database e tabelle senza dati, separati da uno spazio.
+list_lines() {
   [ -f "$LIST" ] || return 0
-  tr -d '\r' < "$LIST" | grep -E '^[a-z_][a-z0-9_]*$' || true
+  tr -d '\r' < "$LIST" | grep -E '^[a-z_][a-z0-9_]*( [a-z_][a-z0-9_]*)*$' || true
+}
+
+databases() {
+  list_lines | cut -d ' ' -f 1
+}
+
+# Tabelle di $1 da salvare senza dati.
+excluded() {
+  list_lines | awk -v db="$1" '$1 == db { for (i = 2; i <= NF; i++) print $i; exit }'
 }
 
 json_string() {
@@ -124,7 +134,9 @@ backup_one() {
   folders "$db" || return 1
   name="$db-$(date +%Y%m%d-%H%M%S).dump"
   part="$BACKUPS/$db/daily/.$name.part"
-  pg_dump -Fc -d "$db" -f "$part" || return 1
+  set --
+  for table in $(excluded "$db"); do set -- "$@" "--exclude-table-data=$table"; done
+  pg_dump -Fc "$@" -d "$db" -f "$part" || return 1
   # Il dump si rilegge tutto: un file troncato o illeggibile non conta come backup.
   pg_restore --list "$part" > /dev/null || { echo "dump illeggibile (pg_restore --list)" >&2; return 1; }
   pg_restore -f /dev/null "$part" || { echo "dump illeggibile (pg_restore)" >&2; return 1; }

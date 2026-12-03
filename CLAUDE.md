@@ -21,7 +21,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   sviluppo e nei test); `database.py` crea da `databases.toml` database (da `template0`), account dedicati (mai
   superutente né `CREATEDB`, `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine
   di sviluppo di car-tracking. `database-backup` (stessa immagine, `backup.sh`, root con solo `DAC_OVERRIDE`) fa ogni
-  notte `pg_dump -Fc` di ogni database come superutente in `database/backups/<db>/{daily,weekly,monthly}`, riletti
+  notte `pg_dump -Fc` di ogni database come superutente (tabelle di `exclude_data` senza dati: solo dati che il
+  servizio riscarica da sé) in `database/backups/<db>/{daily,weekly,monthly}`, riletti
   tutti prima di contare, `pg_amcheck` settimanale; esiti in `last-backup.json` e `last-check.json` (interfaccia
   per i progetti e per `monitoring-sync`: non cambiarne i campi). Ripristino solo dal superutente con
   `database.py restore` (`--into` per le prove); il campo `service` lega un database al servizio per gli avvisi.

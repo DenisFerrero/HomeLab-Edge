@@ -4,7 +4,9 @@ Il servizio `database-backup` (`database/compose.yml`, script `database/backup.s
 **tutti i database di `databases.toml`** con il superutente: i progetti non devono fare niente. Stessa immagine del
 database, quindi `pg_dump` e `pg_restore` della stessa versione di PostgreSQL e di TimescaleDB.
 
-- Ogni giorno alle `DATABASE_BACKUP_TIME` (03:30, ora di `TZ`) un `pg_dump -Fc` di ogni database.
+- Ogni giorno alle `DATABASE_BACKUP_TIME` (03:30, ora di `TZ`) un `pg_dump -Fc` di ogni database. Le tabelle di
+  `exclude_data` ([Dichiarazioni](database.md#dichiarazioni)) ci sono senza dati: dopo un ripristino sono vuote e il
+  servizio le riempie da sé (car-tracking riscarica le celle di OpenCelliD).
 - All'avvio del container, subito il backup dei database che non ne hanno uno riuscito nelle ultime 24 ore (server
   spento di notte, database appena aggiunto: `database.py setup` riavvia il container quando cambia l'elenco).
 - Ogni dump viene **riletto tutto** (`pg_restore --list` e `pg_restore -f /dev/null`) prima di contare come riuscito:
