@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import args
+from helpers import FIXTURES, args
 
 import monitor
 
@@ -17,7 +17,8 @@ DAY = 86400
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
-        self.env, self.recipients, self.checks, self.files = monitor.plan(args(), "gettone")
+        self.env, self.recipients, self.checks, self.files = monitor.plan(
+            args(databases=str(FIXTURES / "databases.toml")), "gettone")
 
     def test_checks(self):
         names = {(group, name) for group, name, _ in self.checks}
@@ -25,8 +26,9 @@ class PlanTest(unittest.TestCase):
             self.assertIn(("homelab-edge", name), names)
         self.assertIn(("esempio", "Esempio"), names)
         self.assertIn(("esempio", "Container"), names)
-        # Il monitoraggio non ha health: nessun controllo suo.
-        self.assertNotIn("monitoring", {group for group, _, _ in self.checks})
+        # Il monitoraggio non ha health: solo il backup del database legato a lui.
+        self.assertEqual({name for group, name, _ in self.checks if group == "monitoring"},
+                         {"Backup del database statistiche"})
 
     def test_recipients_and_projects(self):
         self.assertEqual(self.recipients["default"], ["monitoring-admin"])
@@ -43,6 +45,17 @@ class PlanTest(unittest.TestCase):
                       "esempio.example.com"],
             "min_days": 10,
         })
+
+    def test_database_backups(self):
+        # Nel gruppo del servizio del campo service; senza servizio dichiarato, in homelab-edge.
+        self.assertEqual(self.recipients["databases"], {"esempio": "esempio", "statistiche": "monitoring",
+                                                        "orfano": "homelab-edge", "altro": "homelab-edge"})
+        self.assertEqual(self.recipients["database_check_day"], "7")
+        # Il monitoraggio non ha controlli suoi, ma il backup del suo database avvisa i suoi amministratori.
+        self.assertEqual(self.recipients["groups"]["monitoring"], ["monitoring-admin"])
+        self.assertEqual(self.recipients["groups"]["esempio"], ["esempio-admin", "monitoring-admin"])
+        self.assertIn(("esempio", "Backup del database esempio", "database/backups/esempio"), self.checks)
+        self.assertIn('name: "Backup del database orfano"', self.files["endpoints.yaml"])
 
     def test_endpoints_yaml(self):
         text = self.files["endpoints.yaml"]
@@ -138,8 +151,14 @@ class AlertingTest(unittest.TestCase):
         self.assertIn('to: "a@x.it"', text)
         self.assertIn('- group: "esempio"', text)
         self.assertNotIn('group: "vuoto"', text)
-        self.assertIn('password: "${SMTP_PASSWORD}"', text)
+        self.assertIn('password: ""', text)
         self.assertNotIn("insecure", text)
+
+    def test_password_in_file(self):
+        # Gatus sostituisce le variabili anche nella password: $$ è un $ vero.
+        text, _ = monitor.alerting_yaml(self.plan, {}, "from@x.it", False, 'a$b${C}"d')
+        self.assertIn('password: "a$$b$${C}\\"d"', text)
+        self.assertNotIn("SMTP_PASSWORD", text)
 
     def test_fallback_address(self):
         text, resolved = monitor.alerting_yaml(self.plan, {}, "from@x.it", True)
@@ -149,6 +168,52 @@ class AlertingTest(unittest.TestCase):
     def test_gatus_key(self):
         self.assertEqual(monitor.gatus_key("homelab-edge", "Spazio su disco"), "homelab-edge_spazio-su-disco")
         self.assertEqual(monitor.gatus_key("immich", "Immich (foto)"), "immich_immich-(foto)")
+
+
+class DatabaseProblemsTest(unittest.TestCase):
+    now = 1_800_000_000.0
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        (self.base / "db").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def status(self, name, hours_ago, ok=True, error=None):
+        when = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - hours_ago * 3600))
+        (self.base / "db" / name).write_text(json.dumps({"time": when, "ok": ok, "error": error}), encoding="utf-8")
+
+    def problems(self, check_day="7"):
+        return monitor.database_problems("db", check_day, self.base, self.now)
+
+    def test_never(self):
+        self.assertEqual(self.problems(), ["nessun backup ancora: docker compose ps database-backup"])
+
+    def test_good(self):
+        self.status("last-backup.json", 3)
+        self.assertEqual(self.problems(), [])
+        self.status("last-check.json", 24 * 6)
+        self.assertEqual(self.problems(), [])
+
+    def test_failed_and_stale(self):
+        self.status("last-backup.json", 1, ok=False, error="pg_dump: connection refused")
+        self.status("last-check.json", 2, ok=False, error="pg_amcheck ha trovato dati danneggiati")
+        [backup, check] = self.problems()
+        self.assertTrue(backup.endswith("non riuscito: pg_dump: connection refused"), backup)
+        self.assertTrue(check.endswith("non riuscito: pg_amcheck ha trovato dati danneggiati"), check)
+        # Con il controllo spento conta solo il backup.
+        self.assertEqual(len(self.problems("off")), 1)
+        self.status("last-backup.json", 27)
+        self.status("last-check.json", 24 * 9)
+        self.assertEqual([p.split(" del ")[0] for p in self.problems()],
+                         ["ultimo backup", "ultimo controllo di integrità"])
+
+    def test_unreadable(self):
+        (self.base / "db" / "last-backup.json").write_text("{", encoding="utf-8")
+        [problem] = self.problems()
+        self.assertIn("last-backup.json illeggibile", problem)
 
 
 def container(name, project, image, version="", watchtower="true"):

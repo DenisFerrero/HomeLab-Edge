@@ -18,21 +18,36 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   repository e si leggono con `optional_include` (un file che manca si salta con un avviso: in sviluppo e nella CI
   non tutti i progetti sono clonati).
 - `database/`: PostgreSQL condiviso (`timescaledb-ha`), l'unico in produzione (i progetti ne hanno uno solo in
-  sviluppo e nei test); `database.py` crea da `databases.toml` database, account dedicati (mai superutente,
-  `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine di sviluppo di car-tracking.
+  sviluppo e nei test); `database.py` crea da `databases.toml` database (da `template0`), account dedicati (mai
+  superutente né `CREATEDB`, `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine
+  di sviluppo di car-tracking. `database-backup` (stessa immagine, `backup.sh`, root con solo `DAC_OVERRIDE`) fa ogni
+  notte `pg_dump -Fc` di ogni database come superutente (tabelle di `exclude_data` senza dati: solo dati che il
+  servizio riscarica da sé) in `database/backups/<db>/{daily,weekly,monthly}`, riletti
+  tutti prima di contare, `pg_amcheck` settimanale; esiti in `last-backup.json` e `last-check.json` (interfaccia
+  per i progetti e per `monitoring-sync`: non cambiarne i campi). Ripristino solo dal superutente con
+  `database.py restore` (`--into` per le prove); il campo `service` lega un database al servizio per gli avvisi.
 - `updates/`: l'unico Watchtower del server, solo container con l'etichetta `com.centurylinklabs.watchtower.enable=true`;
   i progetti non ne hanno uno loro.
 - Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, `INFO=1`, rete
   interna `docker-api`): Traefik, `monitoring-sync` e CrowdSec passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
   e cancellare container.
 - `offsite/`: un solo restic per la copia fuori dal server dei backup di tutto il server (profilo
-  `offsite`). Cartelle dal campo `backup` delle dichiarazioni, dentro
-  `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths` e genera la password.
+  `offsite`). Cartelle: backup del kit, `database/backups` e campo `backup` delle dichiarazioni, dentro
+  `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths`, genera la password e scrive
+  le credenziali `OFFSITE_*` in `offsite/data/secrets/` (caricate da `offsite.sh`; `offsite restic ...` per i comandi
+  a mano).
+- **Segreti solo come file** montati nei container, mai in `environment`: `docker-proxy` con `CONTAINERS=1` mostra a
+  Traefik, CrowdSec e `monitoring-sync` la descrizione dei container, variabili d'ambiente comprese. File dei segreti
+  644 in cartelle 700 (i container li montano da soli e spesso non girano come root). Se l'immagine non legge da file,
+  lo script di avvio carica il valore nel proprio processo (`offsite.sh`); Gatus, che non sa fare nemmeno questo, ha la
+  password della posta in `alerting.yaml` (scritto da `monitoring-sync`, 600 di root, `$` raddoppiato).
 - `security/`: CrowdSec legge i log di Traefik (`EDGE_ACCESS_LOG=true`) e Authelia da `docker-proxy`;
   il firewall bouncer è sul server (non in un container), API locale solo su `127.0.0.1`. Filtro AppSec: plugin di
   Traefik `crowdsec-bouncer-traefik-plugin` (versione e sha256 in `edge.py`, scaricato da `edge.py config` in
   `kit/data/prod/plugins-local`, mai nel repository), middleware `crowdsec@file` sull'ingresso `websecure`, rete
-  interna `appsec`, chiave `crowdsec_appsec_key` (bouncer `traefik`); se CrowdSec non risponde le richieste passano.
+  interna `appsec`, chiave `crowdsec_appsec_key` (bouncer `traefik`); la chiave del firewall bouncer
+  (`CROWDSEC_BOUNCER_KEY`) la scrive `edge.py config` in `crowdsec_bouncer_key` (bouncer `firewall`, vuota = nessuno);
+  se CrowdSec non risponde le richieste passano.
   Regole spente in `security/appsec-configs/eccezioni.yaml`.
 - Container irrobustiti (`docs/server.md#container-irrobustiti`): `no-new-privileges`, `cap_drop: ALL`, `read_only`
   dove si può. Una capacità o una cartella scrivibile in più va motivata nel commento del compose. Traefik pubblica
@@ -48,7 +63,8 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   da sé (smtplib, `SMTP_*`) l'email sugli aggiornamenti (immagine cambiata di un container con l'etichetta di
   Watchtower, stato in `monitoring/data/updates.json`, stessi destinatari degli avvisi del servizio) e quella di Gatus
   fermo; nessun battito verso servizi esterni. Mai email o password nei file del repository: stanno in lldap e nel
-  `.env` (Gatus sostituisce `${SMTP_*}`).
+  `.env` (Gatus sostituisce `${SMTP_*}` tranne la password, vedi sotto). Esiti dei backup dei database da
+  `database/backups` (controllo "Backup del database <nome>" nel gruppo del campo `service`).
 - Secondo fattore di Authelia: passkey o, in alternativa, codice a tempo (`TOTP_ENABLED=true` predefinito).
 
 ## Verifiche
@@ -76,6 +92,7 @@ forward-auth, migrazione dei progetti) sono descritte nei commit.
 - Testi, commenti, documentazione e commit in italiano; identificatori in inglese.
 - I commit terminano con `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`; il push lo fa
   l'utente.
-- Mai segreti nel repository (`.env`, `kit/data/`, `kit/backups/` sono ignorati).
+- Mai segreti nel repository (`.env`, `kit/data/`, `kit/backups/`, `database/data/`, `database/backups/` sono
+  ignorati).
 - Windows/Git Bash: script con apostrofi italiani scritti con Write, non con heredoc; per `docker run` con percorsi
   usare `MSYS2_ARG_CONV_EXCL="*"`.

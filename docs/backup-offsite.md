@@ -15,6 +15,7 @@ Un solo job per tutto il server; le cartelle le dichiarano i servizi:
 | Cartella | Da dove |
 |---|---|
 | `kit/backups` (`EDGE_BACKUP_DIR`) | Authelia e lldap (backup del kit) |
+| `database/backups` | dump di tutti i database condivisi ([Backup dei database](backup-database.md)), sempre |
 | `../car-tracking/workspace/car-tracking/volumes/backups` | dump di car-tracking (campo `backup` di `edge/service.toml`) |
 | `../Travel-planner/infra/backups` | dump e allegati di Travel Planner (`infra/edge/service.toml`) |
 | cartelle di Immich | `services.d/immich.toml`, da attivare (vedi sotto) |
@@ -97,6 +98,9 @@ OFFSITE_AWS_ACCESS_KEY_ID=<keyID>
 OFFSITE_AWS_SECRET_ACCESS_KEY=<applicationKey>
 ```
 
+Le credenziali arrivano al container come file: `offsite.py setup` le scrive in `offsite/data/secrets/` (permessi
+600), `offsite.sh` le carica solo nel processo di restic. Dopo averle cambiate nel `.env`, rilanciare `setup`.
+
 Protezione:
 
 - Regole del ciclo di vita del bucket (**Lifecycle Settings**): *Keep prior versions for this number of days*, 30.
@@ -147,21 +151,21 @@ non servono (Immich li rifà). Poi `python3 offsite/offsite.py setup`. La prima 
   "Container" di homelab-edge del [monitoraggio](monitoraggio.md#container-e-dischi) avvisa `monitoring-admin`.
   Anche una cartella dichiarata che non esiste (il resto viene copiato comunque) rende la copia non riuscita.
 - Esito dell'ultima copia: `offsite/data/status/last-offsite.json`; dettagli: `docker compose logs offsite`.
-- Copie presenti: `docker compose run --rm --entrypoint restic offsite snapshots`.
+- Copie presenti: `docker compose run --rm offsite restic snapshots`.
 
 ## Ripristino
 
 Dal server (o da un altro computer con Docker e una copia di homelab-edge, `.env` e password del repository):
 
 ```bash
-docker compose run --rm --entrypoint restic offsite snapshots
-docker compose run --rm --entrypoint restic -v /srv/ripristino:/restore offsite \
-  restore latest --target /restore
+docker compose run --rm offsite restic snapshots
+docker compose run --rm -v /srv/ripristino:/restore offsite restic restore latest --target /restore
 ```
 
 In `/srv/ripristino/source/` ci sono le cartelle dei backup com'erano: si usa poi il ripristino di ogni servizio
-(`kit/restore.sh` per Authelia e lldap, [Backup e ripristino](backup-ripristino.md); quello di car-tracking, Travel
-Planner, Immich nelle loro guide). Una sola cartella: `restore latest --target /restore --include
+(`kit/restore.sh` per Authelia e lldap, [Backup e ripristino](backup-ripristino.md); `database.py restore` per i
+database condivisi, [Backup dei database](backup-database.md#ripristino); quello degli allegati di Travel Planner e
+di Immich nelle loro guide). Una sola cartella: `restore latest --target /restore --include
 /source/homelab-edge/kit/backups`. Una copia più vecchia: l'ID mostrato da `snapshots` al posto di `latest`.
 
 Se il server non c'è più, su un computer nuovo bastano: questo repository, il `.env` (o almeno

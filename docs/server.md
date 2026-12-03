@@ -232,11 +232,15 @@ I container di homelab-edge partono con il minimo che serve (`security_opt`, `ca
 - **nessun privilegio guadagnabile** (`no-new-privileges`), anche senza `daemon.json`;
 - **nessuna capacità di root** (`cap_drop: ALL`), salvo quelle scritte e spiegate nel compose: Traefik apre le porte
   80 e 443; Authelia e lldap all'avvio danno la propria cartella al proprio utente e passano a quello; il backup del
-  kit e `monitoring-sync` superano i permessi dei file per leggere e scrivere dati di altri utenti; `offsite` legge
-  qualsiasi file, senza poterlo scrivere;
+  kit, `monitoring-sync` e `database-backup` superano i permessi dei file per leggere e scrivere dati di altri
+  utenti; `offsite` legge qualsiasi file, senza poterlo scrivere;
 - **file system in sola lettura** (`read_only`) dove il programma scrive solo nei propri volumi: Traefik,
-  `docker-proxy`, Authelia, backup del kit, Watchtower, Gatus, `monitoring-sync`, `offsite`; i file temporanei stanno
-  in memoria (`tmpfs`). lldap, PostgreSQL e CrowdSec scrivono anche dentro l'immagine e restano senza.
+  `docker-proxy`, Authelia, backup del kit, `database-backup`, Watchtower, Gatus, `monitoring-sync`, `offsite`; i file
+  temporanei stanno in memoria (`tmpfs`). lldap, PostgreSQL e CrowdSec scrivono anche dentro l'immagine e restano
+  senza;
+- **segreti solo come file** montati, mai nelle variabili d'ambiente: la descrizione di un container, che
+  `docker-proxy` mostra a Traefik, CrowdSec e `monitoring-sync`, le contiene tutte
+  ([Aggiungere un servizio](aggiungere-un-servizio.md#segreti-solo-come-file)).
 
 Chi riuscisse a eseguire comandi in uno di questi container non potrebbe cambiare i programmi, installarne altri o
 usare i poteri di root sul resto del sistema. Watchtower e `docker-proxy` montano comunque il socket di Docker

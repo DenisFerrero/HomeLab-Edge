@@ -11,9 +11,12 @@ homelab-edge e i repository dei servizi), montata in sola lettura nel container.
 
 Impostazioni in ../.env e compose in ../docker-compose.yml rispetto a questa cartella.
 
+Si copiano sempre anche i backup dei database condivisi (database/backups).
+
 File in data/ accanto a questo file: paths (cartelle viste dal container), secrets/restic_password (senza, la copia
-non si legge più: tenerne una copia fuori dal server), ssh/ (chiave e known_hosts per SFTP), status/last-offsite.json
-(esito dell'ultima copia).
+non si legge più: tenerne una copia fuori dal server), secrets/<variabile> con le credenziali OFFSITE_* del .env
+(AWS_ACCESS_KEY_ID, ...: al container arrivano come file, mai come variabili d'ambiente), ssh/ (chiave e known_hosts
+per SFTP), status/last-offsite.json (esito dell'ultima copia).
 """
 import argparse
 import os
@@ -27,6 +30,9 @@ ROOT = HERE.parent
 DATA = HERE / "data"
 PATHS = DATA / "paths"
 PASSWORD = DATA / "secrets" / "restic_password"
+# Credenziali delle destinazioni S3 e B2: variabile del .env -> file in data/secrets (offsite.sh le carica da lì).
+CREDENTIALS = {"OFFSITE_AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID", "OFFSITE_AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
+               "OFFSITE_B2_ACCOUNT_ID": "B2_ACCOUNT_ID", "OFFSITE_B2_ACCOUNT_KEY": "B2_ACCOUNT_KEY"}
 
 
 def load_kit():
@@ -42,7 +48,8 @@ def plan(args) -> tuple[dict, Path, list[tuple[str, Path]]]:
     env = edge.settings(args)
     # Come docker compose: un percorso relativo nel .env vale rispetto al compose che lo usa (offsite/compose.yml).
     root = (HERE / (env.get("OFFSITE_ROOT") or "../..")).resolve()
-    folders = [("homelab-edge (Authelia e lldap)", (ROOT / "kit" / (env.get("EDGE_BACKUP_DIR") or "./backups")).resolve())]
+    folders = [("homelab-edge (Authelia e lldap)", (ROOT / "kit" / (env.get("EDGE_BACKUP_DIR") or "./backups")).resolve()),
+               ("database condiviso", ROOT / "database" / "backups")]
     found: dict = {}
     for path in edge.service_files(args, env):
         edge.read_services(path, found)
@@ -113,6 +120,12 @@ def cmd_setup(args) -> None:
         (DATA / "ssh").chmod(0o700)
     except OSError:
         pass
+    for variable, name in CREDENTIALS.items():
+        path = PASSWORD.parent / name
+        if env.get(variable):
+            write_private(path, env[variable] + "\n")
+        elif path.exists():
+            path.unlink()
     if not PASSWORD.exists():
         write_private(PASSWORD, secrets.token_hex(32) + "\n")
         print(f"Password del repository generata in {PASSWORD}: copiarla subito in un password manager. Senza, la copia "
