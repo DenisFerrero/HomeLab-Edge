@@ -5,8 +5,9 @@ kit/backups/
 __pycache__/
 *.pyc
 
-# Database condiviso: password e dati
+# Database condiviso: password, elenco dei database e backup
 database/data/
+database/backups/
 # Monitoraggio: configurazione generata (con gli indirizzi email) e password dell'account di sola lettura
 monitoring/data/
 # Copia fuori dal server: password del repository, chiavi SSH, esito

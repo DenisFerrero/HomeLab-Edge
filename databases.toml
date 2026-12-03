@@ -5,20 +5,20 @@
 # Campi di ogni database [databases.<nome>] (il nome è quello del database):
 #   owner        account dedicato del servizio (predefinito: il nome del database); proprietario del database, non
 #                superutente, l'unico che lo può aprire. La password la genera database.py in
-#                database/data/secrets/db_<owner>: va nel .env del servizio.
+#                database/data/secrets/db_<owner>: il servizio la monta come file, mai in una variabile d'ambiente.
 #   extensions   estensioni create dal superutente (anche quelle che l'account non potrebbe creare da sé)
-#   recreate     true se il servizio ripristina i suoi dump cancellando e ricreando il database (car-tracking):
-#                l'account ha CREATEDB e template1 ha già le stesse estensioni e gli stessi permessi, così anche un
-#                database ricreato li ha. Con TimescaleDB l'account può scrivere nel catalogo dell'estensione nei
-#                propri database e impostare timescaledb.restoring: pg_restore funziona senza superutente.
+#   service      id del servizio in services.toml: se il backup notturno o il controllo di integrità del database non
+#                riescono, l'email va anche ai suoi amministratori (sempre a quelli del monitoraggio)
 #
-# Più servizi con recreate = true condividono template1: ognuno vede lì solo i permessi del proprio account.
+# Ogni database ha un backup ogni notte in database/backups/<nome> (servizio database-backup); il ripristino lo fa il
+# superutente con database.py restore. Guida: docs/backup-database.md.
 
 [databases.car_tracking]
 owner = "car_tracking"
 extensions = ["timescaledb", "citext", "pg_stat_statements"]
-recreate = true
+service = "car-tracking"
 
 [databases.travelplanner]
 owner = "travelplanner"
 extensions = ["postgis"]
+service = "travel-planner"

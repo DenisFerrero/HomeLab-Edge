@@ -49,8 +49,9 @@ setup`).
 Si rilancia dopo ogni modifica ai servizi o al `.env`: segreti, utenti, gruppi e passkey restano.
 
 `database/database.py setup` avvia il PostgreSQL condiviso e crea, da `databases.toml`, il database e l'account
-dedicato di ogni servizio; le password da dare ai servizi sono in `database/data/secrets/` ([Database
-condiviso](database.md)).
+dedicato di ogni servizio; le password da dare ai servizi (come file) sono in `database/data/secrets/` ([Database
+condiviso](database.md)). Avvia anche il backup notturno di tutti i database ([Backup dei
+database](backup-database.md)).
 
 `monitoring/monitor.py setup` avvia Gatus, che controlla ogni minuto l'accesso, il database e i servizi e scrive agli
 amministratori presi dai gruppi di lldap ([Monitoraggio](monitoraggio.md)).
@@ -85,6 +86,7 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `LLDAP_UID`, `LLDAP_GID` | utente con cui gira lldap |
 | `EDGE_BACKUP_DIR`, `EDGE_BACKUP_HOUR`, `EDGE_BACKUP_KEEP_DAYS` | backup notturno |
 | `DATABASE_MEMORY` | memoria del database condiviso ([Database condiviso](database.md)) |
+| `DATABASE_BACKUP_TIME`, `DATABASE_BACKUP_KEEP_*`, `DATABASE_CHECK_DAY` | backup notturno dei database e controllo di integrità ([Backup dei database](backup-database.md#impostazioni)) |
 | `UPDATES_SCHEDULE` | ora degli aggiornamenti automatici ([Aggiornamenti](aggiornamenti.md)) |
 | `MONITORING_HOST`, `MONITORING_INTERVAL` | pagina di stato e frequenza dei controlli ([Monitoraggio](monitoraggio.md)) |
 | `MONITORING_DISK_MIN_FREE`, `MONITORING_DISK_EXTRA` | soglia di spazio libero (%) e disco in più da controllare ([Monitoraggio](monitoraggio.md#container-e-dischi)) |
@@ -94,6 +96,11 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 | `EDGE_ACCESS_LOG`, `CROWDSEC_BOUNCER_KEY`, `CROWDSEC_API_PORT` | registro degli accessi di Traefik e chiave del firewall bouncer ([CrowdSec](crowdsec.md)) |
 
 Nel `.env` si può scrivere `${ALTRA}` (es. `AUTH_HOST=auth.${BASE_DOMAIN}`), come in docker compose.
+
+Le password e le chiavi del `.env` (`SMTP_PASSWORD`, `CROWDSEC_BOUNCER_KEY`, credenziali `OFFSITE_*`) non arrivano ai
+container come variabili d'ambiente, che chiunque legga i container dal proxy di Docker vedrebbe: gli script di
+preparazione le scrivono in file montati. Dopo averle cambiate si rilancia lo script che le usa (`kit/setup.sh`,
+`monitor.py setup`, `offsite.py setup`).
 
 ## Servizi
 
@@ -112,6 +119,44 @@ docker compose pull && docker compose up -d
 ```
 
 Per una nuova versione del database vedi [Database condiviso](database.md#aggiornare-limmagine).
+
+### Backup dei database e segreti come file
+
+Con questa versione homelab-edge fa il backup di tutti i database condivisi ([Backup dei
+database](backup-database.md)) e i segreti arrivano ai container solo come file. Una volta, sul server:
+
+1. Togliere `recreate = true` da `databases.toml` se c'è ancora (il file del repository non l'ha più: `git pull` lo
+   aggiorna, salvo modifiche locali) e aggiungere `service` ai database aggiunti a mano.
+2. I comandi sopra: `kit/setup.sh` scrive la chiave del firewall bouncer di CrowdSec in un file, `monitor.py setup`
+   la password della posta, `offsite.py setup` le credenziali della destinazione, `database.py setup` toglie
+   `CREATEDB` all'account di car-tracking; `docker compose up -d` avvia `database-backup`, che fa subito il primo
+   backup di ogni database.
+3. Permessi rimasti da `recreate` (servivano a car-tracking per ripristinare da sé i suoi dump; ora lo fa
+   `database.py restore`):
+
+    ```bash
+    docker compose exec -T database psql -X -U postgres <<'SQL'
+    \set ON_ERROR_STOP on
+    REVOKE SET ON PARAMETER timescaledb.restoring FROM car_tracking;
+    \c template1
+    REVOKE ALL ON ALL TABLES IN SCHEMA _timescaledb_catalog, _timescaledb_config FROM car_tracking;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA _timescaledb_catalog, _timescaledb_config FROM car_tracking;
+    REVOKE ALL ON SCHEMA _timescaledb_catalog, _timescaledb_config, _timescaledb_internal FROM car_tracking;
+    DROP EXTENSION IF EXISTS pg_stat_statements;
+    DROP EXTENSION IF EXISTS citext;
+    \c car_tracking
+    REVOKE ALL ON ALL TABLES IN SCHEMA _timescaledb_catalog, _timescaledb_config FROM car_tracking;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA _timescaledb_catalog, _timescaledb_config FROM car_tracking;
+    REVOKE ALL ON SCHEMA _timescaledb_catalog, _timescaledb_config, _timescaledb_internal FROM car_tracking;
+    SQL
+    ```
+
+    Le tabelle di `_timescaledb_internal` (i chunk, di car-tracking) restano come sono.
+
+4. Nei progetti: la password del database come file (`database/data/secrets/db_<account>`, [Database
+   condiviso](database.md#collegare-un-servizio)) e niente più ripristini con il loro account (car-tracking:
+   `database.py restore`).
+5. Controllo: `docker compose ps database-backup` (healthy) e `cat database/backups/*/last-backup.json`.
 
 Le versioni delle immagini sono fisse nei compose (`kit/compose.edge.yml` e gli altri); `kit/edge.py` usa per chiavi
 e hash la stessa versione di Authelia, letta da `kit/compose.edge.yml`. Quando ne esce una nuova arriva una pull

@@ -21,6 +21,8 @@ rete homelab-db (interna, senza Internet)
 - Raggiungibile solo dalla rete `homelab-db`, con il nome `homelab-db` e la porta 5432. Nessuna porta sul server.
 - I progetti in produzione non hanno un loro PostgreSQL: usano questo, ognuno con il suo database e il suo account.
   In sviluppo hanno il loro (nei loro compose di sviluppo).
+- Backup notturno di tutti i database, controllo di integrità settimanale e ripristino:
+  [Backup dei database](backup-database.md).
 
 ## Dichiarazioni
 
@@ -30,30 +32,32 @@ rete homelab-db (interna, senza Internet)
 [databases.car_tracking]          # nome del database
 owner = "car_tracking"            # account dedicato (predefinito: il nome del database)
 extensions = ["timescaledb", "citext", "pg_stat_statements"]
-recreate = true                   # il servizio ripristina i dump ricreando il database
+service = "car-tracking"          # id del servizio: i suoi amministratori ricevono gli avvisi sul backup
 
 [databases.travelplanner]
 owner = "travelplanner"
 extensions = ["postgis"]
+service = "travel-planner"
 ```
 
 Per ogni database `database.py setup`:
 
-1. crea l'account (o lo riallinea): login con password, **non** superutente, nessun ruolo né replica, `CREATEDB` solo
-   con `recreate = true`;
-2. crea il database con proprietario l'account e toglie `CONNECT` a `PUBLIC`: gli altri account non lo aprono;
+1. crea l'account (o lo riallinea): login con password, **non** superutente, nessun ruolo né replica, non può creare
+   database (`NOCREATEDB`);
+2. crea il database da `template0` (senza le estensioni di `template1`) con proprietario l'account e toglie
+   `CONNECT` a `PUBLIC`: gli altri account non lo aprono;
 3. crea le estensioni come superutente: anche quelle che l'account non potrebbe creare (PostGIS,
    `pg_stat_statements`). Con `pg_stat_statements` l'account può azzerare le statistiche
-   (`pg_stat_statements_reset`, per le query lente di car-tracking);
-4. con `recreate = true` prepara anche `template1` con le stesse estensioni e gli stessi permessi, così un database
-   cancellato e ricreato dal servizio (ripristino, prova settimanale del backup di car-tracking) è identico. Con
-   TimescaleDB l'account può scrivere nel catalogo dell'estensione dei propri database e impostare
-   `timescaledb.restoring`: è quello che serve a `pg_restore` per caricare un dump senza superutente. I database
-   senza `recreate` nascono da `template0`, senza le estensioni di `template1`.
+   (`pg_stat_statements_reset`, per le query lente di car-tracking).
+
+Il servizio non cancella né ricrea mai il suo database: il ripristino lo fa il superutente con
+`database.py restore` ([Backup dei database](backup-database.md#ripristino)).
 
 Le password sono in `database/data/secrets/db_<account>` (generate una volta, esadecimali: si scrivono senza
 problemi in un indirizzo `postgres://`); quella del superutente in `database/data/secrets/postgres_password`, usata
-solo alla prima preparazione del volume. `database/data/` non va mai nel repository.
+alla prima preparazione del volume e dal backup. La cartella è chiusa agli altri utenti del server (700), i file sono
+leggibili (644) perché ogni servizio monta il suo come singolo file, qualunque sia l'utente del suo container.
+`database/data/` non va mai nel repository.
 
 ## Preparazione
 
@@ -63,7 +67,9 @@ python3 database/database.py passwords --show
 ```
 
 Si rilancia dopo ogni modifica di `databases.toml`: aggiunge quello che manca e riallinea permessi e password, non
-cancella nulla. `python3 database/database.py sql` mostra le istruzioni senza eseguirle (password nascoste).
+cancella nulla. `python3 database/database.py sql` mostra le istruzioni senza eseguirle (password nascoste). Scrive
+anche `database/data/databases.list`, l'elenco dei database di cui `database-backup` fa il backup, e avvia (o
+riavvia, se l'elenco è cambiato) `database-backup`.
 
 La memoria per la regolazione automatica di PostgreSQL (`timescaledb-tune`, alla prima preparazione) è
 `DATABASE_MEMORY` nel `.env` (predefinita `2GB`): quella da dedicare al database, non tutta quella del server.
@@ -71,18 +77,25 @@ La memoria per la regolazione automatica di PostgreSQL (`timescaledb-tune`, alla
 ## Collegare un servizio
 
 Il compose del progetto collega i servizi che usano il database alla rete esterna `homelab-db` (interna, senza
-Internet) e nel suo `.env` ci sono host `homelab-db`, porta 5432, database, account e la password di
-`database/data/secrets/db_<account>`. Guide dei progetti: car-tracking `docs/server/install.md`, Travel Planner
-`docs/produzione.md`.
+Internet); host `homelab-db`, porta 5432, database e account vanno nella sua configurazione, la password **come
+file**: `database/data/secrets/db_<account>` montato in sola lettura (es. in `/run/secrets/db_password`) e letto dal
+servizio, mai copiato in una variabile d'ambiente ([perché](aggiungere-un-servizio.md#segreti-solo-come-file)).
+Guide dei progetti: car-tracking `docs/server/install.md`, Travel Planner `docs/produzione.md`.
+
+```yaml
+    volumes:
+      - ../homelab-edge/database/data/secrets/db_car_tracking:/run/secrets/db_password:ro
+```
 
 Un servizio nuovo: una voce in `databases.toml` con le estensioni che le sue migrazioni creano (l'account crea da
-solo solo quelle *trusted*, come `citext`), `database.py setup`, poi le variabili sopra.
+solo solo quelle *trusted*, come `citext`) e `service` (il suo id, per gli avvisi sul backup), `database.py setup`,
+poi le impostazioni sopra.
 
 ## Backup e ripristino
 
-Ogni progetto fa il backup del proprio database con il suo account (`pg_dump`) e lo ripristina con i suoi script:
-homelab-edge non fa il dump dei database dei servizi. Ruoli e permessi non sono nei dump: li ricrea
-`database.py setup` (su un server nuovo: prima `setup`, poi i ripristini dei progetti).
+homelab-edge fa ogni notte il backup di tutti i database (`database-backup`, come superutente) e li ripristina con
+`database.py restore`: [Backup dei database](backup-database.md). Ruoli e permessi non sono nei dump: li ricrea
+`database.py setup` (su un server nuovo: prima `setup`, poi `restore`).
 
 Un dump di TimescaleDB si carica solo con la **stessa versione di TimescaleDB** da cui viene (catalogo
 dell'estensione): car-tracking usa la stessa versione di questa immagine anche in sviluppo e nei test, così i dump
@@ -90,17 +103,17 @@ passano da un database all'altro. Aggiornando l'immagine, aggiornare anche quell
 
 ## Aggiornare l'immagine
 
-1. Backup dei progetti (`docker compose run --rm backup now` in ognuno).
-2. Nuova versione in `database/compose.yml`, poi `docker compose pull database && docker compose up -d database`.
-3. Estensioni alla nuova versione, in ogni database e in `template1`:
+1. Backup di tutti i database: `docker compose exec database-backup sh /scripts/backup.sh now`.
+2. Nuova versione in `database/compose.yml` (anche per `database-backup`: sempre la stessa immagine), poi
+   `docker compose pull database database-backup && docker compose up -d database database-backup`.
+3. Estensioni alla nuova versione, in ogni database che le usa:
 
     ```bash
-    for db in template1 car_tracking; do
-      docker compose exec database psql -X -U postgres -d "$db" -c "ALTER EXTENSION timescaledb UPDATE"
-    done
-    python3 database/database.py setup --no-start    # permessi sulle tabelle nuove del catalogo
+    docker compose exec database psql -X -U postgres -d car_tracking -c "ALTER EXTENSION timescaledb UPDATE"
     ```
 
 4. Riavviare i servizi che usano il database.
+5. Prova di ripristino del backup del punto 1 in un database a parte (`--into`,
+   [Backup dei database](backup-database.md#prova-senza-toccare-il-database-in-uso)).
 
 La versione principale di PostgreSQL (17) non si cambia così: serve un dump e un ripristino di ogni database.

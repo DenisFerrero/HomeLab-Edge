@@ -67,9 +67,9 @@ Dopo `kit/setup.sh`, il servizio si configura con:
 | Client ID | l'id del servizio |
 | Client secret | `kit/data/prod/secrets/oidc_client_<id con _>` (`kit/edge.py secrets --show`) |
 
-Conviene montare il file del segreto nel container (in sola lettura) invece di copiarne il valore. Il file è
-leggibile da tutti (644) perché il servizio di solito non gira come root; la cartella `secrets` resta
-chiusa (700) agli altri utenti del server.
+Il file del segreto si monta nel container (in sola lettura), mai copiato in una variabile d'ambiente
+([Segreti solo come file](#segreti-solo-come-file)). Il file è leggibile da tutti (644) perché il servizio di solito
+non gira come root; la cartella `secrets` resta chiusa (700) agli altri utenti del server.
 
 Il servizio parla con Authelia anche da server a server (token, chiavi, dati dell'utente) all'indirizzo
 `https://AUTH_HOST`: se il suo container è sulla rete `edge`, quel nome porta direttamente a Traefik (alias della
@@ -130,7 +130,22 @@ Note:
 ## 3. Database (se serve)
 
 Un servizio con PostgreSQL può usare il database condiviso: una voce in `databases.toml` (database, account dedicato,
-estensioni) e le variabili del database nel suo `.env`. Vedi [Database condiviso](database.md#collegare-un-servizio).
+estensioni, `service` con il suo id) e il file della password montato nel container. Vedi [Database
+condiviso](database.md#collegare-un-servizio). Il backup notturno e il ripristino li fa homelab-edge ([Backup dei
+database](backup-database.md)): il servizio non ha bisogno di un suo backup del database.
+
+### Segreti solo come file
+
+Password, chiavi e segreti dei client arrivano ai container **solo come file montati** (in sola lettura, es.
+`/run/secrets/...`, letti dal servizio con le varianti `*_FILE` o dal suo codice), **mai nella sezione `environment`**
+del compose né in un `.env` che il compose passa al container. Il motivo: `docker-proxy` dà a Traefik, CrowdSec e
+`monitoring-sync` la lettura dei container (`CONTAINERS=1`), e la descrizione di un container comprende tutte le sue
+variabili d'ambiente. Chi prendesse il controllo di uno di quei tre leggerebbe le password di tutti i servizi; i file
+montati invece restano dentro il container che li usa.
+
+Se l'immagine di un programma non legge un segreto da file, lo script di avvio del container può caricarlo da sé
+(`export VAR="$(cat /run/secrets/...)"`: resta nel processo, non nella descrizione del container), come fa la copia
+fuori dal server con le credenziali di restic.
 
 ## 4. Monitoraggio
 

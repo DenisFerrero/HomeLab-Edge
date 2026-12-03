@@ -34,6 +34,10 @@ EDGE_ACCESS_LOG=true                       # Traefik scrive il registro degli ac
 CROWDSEC_BOUNCER_KEY=<openssl rand -hex 32>
 ```
 
+Poi `kit/setup.sh`: scrive la chiave in `kit/data/prod/secrets/crowdsec_bouncer_key`, che CrowdSec legge come file
+(`/run/secrets/bouncer_key_firewall`, mai come variabile d'ambiente del container) e registra a ogni avvio come
+bouncer `firewall`. Dopo averla cambiata: `kit/setup.sh` e `docker compose up -d --force-recreate crowdsec`.
+
 ```bash
 docker compose up -d                       # ricrea Traefik con il registro degli accessi e avvia crowdsec
 docker compose exec crowdsec cscli lapi status

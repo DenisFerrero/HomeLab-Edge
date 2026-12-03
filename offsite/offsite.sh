@@ -5,6 +5,7 @@
 #   offsite.sh        resta in attesa e copia ogni giorno alle OFFSITE_TIME (dopo i backup notturni dei servizi)
 #   offsite.sh now    copia subito ed esce
 #   offsite.sh init   crea il repository di restic se non c'è ancora
+#   offsite.sh restic ...   un comando di restic con le credenziali caricate (snapshots, restore, ...)
 # Esito dell'ultima copia in /status/last-offsite.json (healthcheck del container, monitoraggio di homelab-edge).
 set -eu
 
@@ -17,6 +18,14 @@ CHECK_SUBSET="${OFFSITE_CHECK_SUBSET:-2%}"
 # aggiunta, docs/backup-offsite.md#copia-non-cancellabile-dal-server).
 PRUNE="${OFFSITE_PRUNE:-true}"
 HOST=homelab
+
+# Credenziali di S3 o B2 (offsite.py setup, dal .env) da file: solo nell'ambiente di questo processo, non in quello
+# del container, che vedrebbe chi legge i container dal proxy di Docker.
+for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY B2_ACCOUNT_ID B2_ACCOUNT_KEY; do
+  if [ -s "/run/secrets/$name" ]; then
+    export "$name=$(cat "/run/secrets/$name")"
+  fi
+done
 
 log() { echo "$(date -Iseconds) $*"; }
 
@@ -86,8 +95,9 @@ run_copy() {
 case "${1:-}" in
   now) run_copy; exit $? ;;
   init) init; exit $? ;;
+  restic) shift; exec restic "$@" ;;
   "") ;;
-  *) echo "Uso: offsite.sh [now|init]" >&2; exit 2 ;;
+  *) echo "Uso: offsite.sh [now|init|restic ...]" >&2; exit 2 ;;
 esac
 
 init

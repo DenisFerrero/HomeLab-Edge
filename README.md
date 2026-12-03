@@ -16,7 +16,8 @@ python3 monitoring/monitor.py setup
   gruppi, ambiente di sviluppo comune ai progetti (`kit/dev.sh`, `docs/sviluppo.md`);
 - `services.toml`, `services.d/`: servizi dietro homelab-edge (le dichiarazioni dei progetti si includono dai loro
   repository);
-- `database/`, `databases.toml`: PostgreSQL condiviso e database dei servizi (`docs/database.md`);
+- `database/`, `databases.toml`: PostgreSQL condiviso e database dei servizi (`docs/database.md`), con il backup
+  notturno di tutti i database e il ripristino (`docs/backup-database.md`);
 - `updates/`: un solo Watchtower per gli aggiornamenti dei servizi (`docs/aggiornamenti.md`);
 - `monitoring/`: Gatus con gli avvisi email agli amministratori presi da lldap, salute dei dischi
   (`docs/monitoraggio.md`);
