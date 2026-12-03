@@ -12,8 +12,9 @@ class PlanTest(unittest.TestCase):
         _, root, folders = offsite.plan(args())
         self.assertEqual(root, ROOT.parent)
         self.assertEqual(folders, [("homelab-edge (Authelia e lldap)", ROOT / "kit" / "backups"),
+                                   ("database condiviso", ROOT / "database" / "backups"),
                                    ("esempio", FIXTURES / "backups")])
-        self.assertEqual(offsite.container_path(root, folders[1][1]),
+        self.assertEqual(offsite.container_path(root, folders[2][1]),
                          f"/source/{ROOT.name}/tests/fixtures/backups")
 
     def test_folder_outside_root(self):

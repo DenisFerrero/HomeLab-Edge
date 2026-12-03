@@ -18,6 +18,7 @@ monitoring-sync ──immagine nuova di un container, Gatus fermo──> email (
 |---|---|
 | Traefik, Authelia, lldap, database condiviso, container di homelab-edge, spazio su disco, certificati | membri di `monitoring-admin` |
 | un servizio con `health` (car-tracking, Travel Planner, Immich) e i suoi container | membri del suo `admin_group` (es. `car-tracking-admin`) e di `monitoring-admin` |
+| [backup e controllo di integrità](#backup-dei-database) di un database condiviso | membri dell'`admin_group` del servizio indicato da `service` in `databases.toml` e di `monitoring-admin` |
 | [aggiornamenti](#aggiornamenti) di un servizio (Watchtower o a mano) | come gli avvisi del servizio |
 | [Gatus fermo](#gatus-fermo) | membri di `monitoring-admin` |
 
@@ -47,8 +48,13 @@ kit/setup.sh                          # regola di Authelia per MONITORING_HOST, 
 python3 monitoring/monitor.py setup   # controlli, account di sola lettura, destinatari, avvio di Gatus
 ```
 
-`monitor.py setup` stampa ogni controllo con i suoi destinatari. Si rilancia dopo ogni modifica ai servizi o al
-`.env` (un servizio nuovo, un `health` cambiato); i cambi nei gruppi di lldap no, li segue `monitoring-sync`.
+`monitor.py setup` stampa ogni controllo con i suoi destinatari. Si rilancia dopo ogni modifica ai servizi, a
+`databases.toml` o al `.env` (un servizio nuovo, un `health` cambiato, `SMTP_PASSWORD`); i cambi nei gruppi di lldap
+no, li segue `monitoring-sync`.
+
+La password del server di posta (`SMTP_PASSWORD`) non arriva ai container come variabile d'ambiente:
+`monitor.py setup` la scrive in `monitoring/data/secrets/smtp_password`, `monitoring-sync` la usa da lì e la mette in
+`alerting.yaml` per Gatus (che non legge segreti da file), un file leggibile solo da root.
 `python3 monitoring/monitor.py show` mostra controlli e gruppi senza toccare nulla.
 
 ## Controllare un servizio
@@ -82,8 +88,15 @@ falliti di fila, cioè 10 minuti):
   controllo orario di `monitoring/smart.py` sul server, o il controllo stesso fermo da più di 3 ore
   ([Preparazione del server](server.md#salute-dei-dischi-smart)).
 
-L'email dice solo quale controllo è fallito; quali container o quale disco lo mostra la pagina di stato (link
-nell'email). Lo stato dei container lo legge da `docker-proxy`, l'API di Docker in sola lettura del kit: container
+### Backup dei database
+
+Per ogni database di `databases.toml`, **Backup del database &lt;nome&gt;** nel gruppo del servizio del campo
+`service` (senza, in homelab-edge): fallisce quando l'ultimo backup notturno o l'ultimo controllo di integrità non
+sono riusciti, quando il backup ha più di 26 ore o il controllo più di 8 giorni. `monitoring-sync` legge gli esiti in
+`database/backups/<database>/` (montata in sola lettura). Vedi [Backup dei database](backup-database.md).
+
+L'email dice solo quale controllo è fallito; quali container, quale disco o quale errore lo mostra la pagina di stato
+(link nell'email). Lo stato dei container lo legge da `docker-proxy`, l'API di Docker in sola lettura del kit: container
 e informazioni generali, niente che cambi qualcosa (non il socket di Docker, che equivale a root sul server). Se `monitoring-sync` si ferma,
 dopo 20 minuti senza invii i controlli di homelab-edge falliscono da soli e avvisano `monitoring-admin`.
 

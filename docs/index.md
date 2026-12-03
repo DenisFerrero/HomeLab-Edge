@@ -25,5 +25,6 @@ Internet ─443─> Traefik ──> auth.<dominio>    Authelia ──LDAP──>
 - [Monitoraggio](monitoraggio.md): avvisi email agli amministratori quando un servizio non risponde
 - [CrowdSec](crowdsec.md): blocco degli indirizzi che attaccano
 - [Backup e ripristino](backup-ripristino.md)
+- [Backup dei database](backup-database.md): dump notturni, controllo di integrità, ripristino
 - [Copia dei backup fuori dal server](backup-offsite.md)
 - [Sviluppo](sviluppo.md)

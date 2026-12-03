@@ -2,7 +2,8 @@
 # servizi con il campo health nella loro dichiarazione, e scrive agli amministratori quando uno smette di rispondere
 # (e quando torna). I destinatari sono gli utenti di lldap: per ogni servizio il suo admin_group, più il gruppo
 # monitoring-admin per tutti. monitoring-sync segnala a Gatus anche i container non sani o in riavvio continuo (backup
-# vecchi compresi), il disco quasi pieno e i dischi che si guastano (SMART, MONITORING_SMART=true). Pagina di stato su
+# vecchi compresi), il disco quasi pieno, i dischi che si guastano (SMART, MONITORING_SMART=true) e i backup dei
+# database condivisi non riusciti o fermi. Pagina di stato su
 # https://MONITORING_HOST, dietro Authelia (gruppo monitoring).
 # Preparazione: python3 monitoring/monitor.py setup, da rilanciare dopo ogni modifica ai servizi. Guida:
 # docs/monitoraggio.md.
@@ -21,11 +22,12 @@ services:
       # Cartella: Gatus legge tutti i suoi file e li ricarica quando cambiano (i destinatari li riscrive
       # monitoring-sync).
       GATUS_CONFIG_PATH: /config
-      # Stesso server di posta di Authelia, sostituito da Gatus nella configurazione (alerting.yaml).
+      # Stesso server di posta di Authelia, sostituito da Gatus nella configurazione (alerting.yaml). La password no:
+      # sta nel file alerting.yaml, leggibile solo da root (nell'ambiente la vedrebbe chi legge i container dal proxy
+      # di Docker).
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./data/config:/config:ro
@@ -63,12 +65,13 @@ services:
     environment:
       TZ: ${TZ:-Europe/Rome}
       MONITORING_DATA: /data
+      DATABASE_BACKUPS: /database-backups
       # Server di posta di Authelia, per le email sugli aggiornamenti e su Gatus fermo. SMTP_FROM è anche l'indirizzo
-      # a cui vanno gli avvisi se nessun gruppo ha destinatari (mai una configurazione senza).
+      # a cui vanno gli avvisi se nessun gruppo ha destinatari (mai una configurazione senza). La password da
+      # data/secrets/smtp_password (scritta da monitor.py setup), mai dall'ambiente.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TLS: ${SMTP_TLS:-true}
       EDGE_NAME: ${EDGE_NAME:-Homelab}
@@ -79,6 +82,8 @@ services:
       - ./monitor.py:/app/monitor.py:ro
       # Anche il disco della cartella di homelab-edge.
       - ./data:/data
+      # Backup dei database condivisi, in sola lettura: se ne leggono solo gli esiti (last-backup.json, last-check.json).
+      - ../database/backups:/database-backups:ro
       # Volume vuoto: sta nella cartella dati di Docker (immagini, volumi, log), di cui si misura lo spazio libero
       # senza montare altro del server.
       - disk-probe:/disks/docker:ro
