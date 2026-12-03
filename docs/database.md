@@ -33,6 +33,7 @@ rete homelab-db (interna, senza Internet)
 owner = "car_tracking"            # account dedicato (predefinito: il nome del database)
 extensions = ["timescaledb", "citext", "pg_stat_statements"]
 service = "car-tracking"          # id del servizio: i suoi amministratori ricevono gli avvisi sul backup
+exclude_data = ["opencellid_cells", "opencellid_imports"]   # tabelle nei dump senza dati
 
 [databases.travelplanner]
 owner = "travelplanner"
@@ -89,7 +90,8 @@ Guide dei progetti: car-tracking `docs/server/install.md`, Travel Planner `docs/
 
 Un servizio nuovo: una voce in `databases.toml` con le estensioni che le sue migrazioni creano (l'account crea da
 solo solo quelle *trusted*, come `citext`) e `service` (il suo id, per gli avvisi sul backup), `database.py setup`,
-poi le impostazioni sopra.
+poi le impostazioni sopra. `exclude_data` elenca le tabelle che i dump salvano senza dati: solo per dati che il
+servizio ricrea da sé dopo un ripristino (copie scaricate da Internet, cache), mai per dati degli utenti.
 
 ## Backup e ripristino
 

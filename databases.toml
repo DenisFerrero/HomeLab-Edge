@@ -9,6 +9,8 @@
 #   extensions   estensioni create dal superutente (anche quelle che l'account non potrebbe creare da sé)
 #   service      id del servizio in services.toml: se il backup notturno o il controllo di integrità del database non
 #                riescono, l'email va anche ai suoi amministratori (sempre a quelli del monitoraggio)
+#   exclude_data tabelle salvate nei dump senza dati (solo la struttura): dati che il servizio riscarica da sé dopo un
+#                ripristino, grandi e inutili da conservare in ogni copia
 #
 # Ogni database ha un backup ogni notte in database/backups/<nome> (servizio database-backup); il ripristino lo fa il
 # superutente con database.py restore. Guida: docs/backup-database.md.
@@ -17,6 +19,8 @@
 owner = "car_tracking"
 extensions = ["timescaledb", "citext", "pg_stat_statements"]
 service = "car-tracking"
+# Copia delle celle di OpenCelliD (decine di MB nei dump): dopo un ripristino il backend la riscarica da sé
+exclude_data = ["opencellid_cells", "opencellid_imports"]
 
 [databases.travelplanner]
 owner = "travelplanner"
