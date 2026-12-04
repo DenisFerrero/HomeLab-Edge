@@ -6,7 +6,7 @@
 
 services:
   traefik:
-    image: traefik:v3.7.14
+    image: traefik:v3.8.0
     restart: unless-stopped
     # Irrobustito (docs/server.md#container-irrobustiti): nessun privilegio guadagnabile, solo la capacità di
     # aprire le porte 80 e 443, file system in sola lettura (scrive solo i certificati).
@@ -203,7 +203,7 @@ services:
   # EDGE_BACKUP_KEEP_DAYS giorni. Backup immediato: docker compose run --rm edge-backup now. Ripristino: restore.sh.
   edge-backup:
     # Python per la copia coerente dei database SQLite (modulo sqlite3), sh e tar di BusyBox per il resto.
-    image: python:3.13.9-alpine3.22
+    image: python:3.14.5-alpine3.22
     restart: unless-stopped
     entrypoint: ["sh", "/scripts/backup.sh"]
     # Legge e copia i dati di lldap, che sono di LLDAP_UID: solo la capacità di superare i permessi dei file.
