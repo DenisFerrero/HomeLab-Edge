@@ -31,7 +31,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./data/config:/config:ro
-      - data:/data
+      - monitoring-data:/data
     # edge: i servizi (nomi dei container) e Internet per la posta; homelab-db: il database condiviso.
     networks:
       - edge
@@ -98,8 +98,9 @@ services:
       - docker-proxy
 
 volumes:
-  # Storico dei controlli (SQLite).
-  data:
+  # Storico dei controlli (SQLite). Chiavi con il prefisso del servizio: i compose inclusi in docker-compose.yml
+  # condividono lo spazio dei nomi, e due volumi "data" sono un errore per Compose.
+  monitoring-data:
     name: homelab-monitoring-data
   disk-probe:
     name: homelab-monitoring-disk-probe
