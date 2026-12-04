@@ -6,6 +6,9 @@ hanno ognuna la propria pagina, qui c'è solo il loro posto nella sequenza.
 
 ## In ordine
 
+Prima ancora, durante l'installazione del sistema: il [disco cifrato](disco-cifrato.md), facoltativo, che si
+sblocca da solo solo in casa.
+
 1. [Sistema e aggiornamenti automatici](#sistema-e-aggiornamenti-automatici)
 2. [Accesso SSH](#accesso-ssh): solo chiavi, solo dalla rete di casa e dalla VPN
 3. [Firewall](#firewall) e [router](#router): da Internet solo la 443

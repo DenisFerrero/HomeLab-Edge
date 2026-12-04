@@ -59,6 +59,7 @@ nav:
   - Home: index.md
   - Server:
       - Preparazione del server: server.md
+      - Disco cifrato: disco-cifrato.md
       - Installazione: installazione.md
       - Aggiornamenti automatici: aggiornamenti.md
   - Servizi e accesso:
