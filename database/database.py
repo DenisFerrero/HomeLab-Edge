@@ -4,7 +4,8 @@
 Un file, solo libreria standard di Python (3.11+). Il database è il servizio "database" di database/compose.yml;
 le istruzioni SQL vanno al superutente con docker compose exec (connessione locale nel container, senza password).
 
-  database.py setup     [--no-start]   password mancanti, avvio del database, database, account ed estensioni
+  database.py setup     [--no-start]   password mancanti, avvio del database, regolazione, database, account ed
+                                       estensioni
   database.py sql                      istruzioni SQL che setup eseguirebbe, con le password nascoste
   database.py passwords [--show]       account e file della password di ognuno, da dare ai servizi
   database.py restore DATABASE DUMP [--into NOME] [--yes]
@@ -19,6 +20,9 @@ che i servizi montano come file (cartella 700, file 644: leggibili da un contain
 agli altri utenti del server). setup si può rilanciare: aggiunge quello che manca, riallinea permessi e password degli
 account, non cancella nulla; scrive anche data/databases.list, i database di cui database-backup fa il backup ogni
 notte in backups/<database>/ (guida: docs/backup-database.md).
+
+Regolazione: setup scrive i parametri di PostgreSQL (tuning()) con ALTER SYSTEM, ricavati da DATABASE_MEMORY (.env,
+predefinita 2GB) e dai processori del server, e riavvia il database se uno di quelli cambiati lo richiede.
 """
 import argparse
 import os
@@ -39,6 +43,8 @@ NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 # Id dei servizi nelle dichiarazioni di homelab-edge (services.toml).
 SERVICE = re.compile(r"[a-z0-9][a-z0-9-]*")
 FIELDS = {"owner", "extensions", "service", "exclude_data"}
+MEMORY = re.compile(r"(\d+)\s*([MG])B?", re.IGNORECASE)
+DEFAULT_MEMORY = "2GB"
 
 
 def load(path: Path) -> list[dict]:
@@ -142,6 +148,89 @@ def script(databases: list[dict], passwords: dict[str, str]) -> str:
     return "\n".join(out) + "\n"
 
 
+def memory_mb(value: str) -> int:
+    match = MEMORY.fullmatch(value.strip())
+    if not match:
+        sys.exit(f"DATABASE_MEMORY={value!r}: scriverla come 2GB o 1536MB")
+    mb = int(match[1]) * (1024 if match[2].upper() == "G" else 1)
+    if mb < 512:
+        sys.exit(f"DATABASE_MEMORY={value}: almeno 512MB")
+    return mb
+
+
+def tuning(memory: int, cpus: int) -> dict[str, str]:
+    """Parametri di PostgreSQL per memory MB dedicati al database e cpus processori del server. Uso previsto: pochi
+    utenti, car-tracking (molti piccoli inserimenti dai tracker, letture di intervalli di tempo, importazione mensile di
+    OpenCelliD da centinaia di MB di file temporanei) e Travel Planner (query brevi), su disco SSD."""
+    parallel = min(cpus, 4)
+    background = 8
+    return {
+        # car-tracking apre al più 10 connessioni, Travel Planner 20 (Maximum Pool Size), poi backup, ripristini,
+        # psql a mano; 3 in più restano al superutente. Ogni connessione aperta costa pochi MB.
+        "max_connections": "50",
+        "shared_buffers": f"{memory // 4}MB",
+        "effective_cache_size": f"{memory * 3 // 4}MB",
+        # Per ogni ordinamento o hash di una query: con le poche query contemporanee resta lontano dal limite.
+        "work_mem": f"{max(4, memory // 128)}MB",
+        # Anche per ogni processo di autovacuum: 3 x 128MB con 2GB.
+        "maintenance_work_mem": f"{min(256, max(64, memory // 16))}MB",
+        "autovacuum_max_workers": "3",
+        # Righe aggiornate spesso (dispositivi di car-tracking a ogni posizione, versione dei viaggi).
+        "autovacuum_naptime": "30s",
+        "wal_buffers": "16MB",
+        "min_wal_size": "512MB",
+        "max_wal_size": "1GB",
+        # Meno checkpoint con poche scritture: meno pagine intere nel WAL, meno usura del disco.
+        "checkpoint_timeout": "15min",
+        "random_page_cost": "1.1",
+        "effective_io_concurrency": "200",
+        # Query brevi: la compilazione JIT costerebbe più di quanto fa risparmiare.
+        "jit": "off",
+        "default_toast_compression": "lz4",
+        # TimescaleDB: una query su un intervallo lungo blocca molti chunk.
+        "max_locks_per_transaction": "128",
+        "timescaledb.max_background_workers": str(background),
+        "max_worker_processes": str(background + parallel + 3),
+        "max_parallel_workers": str(parallel),
+        "max_parallel_workers_per_gather": str(min(2, cpus // 2)),
+        "max_parallel_maintenance_workers": str(min(2, cpus // 2)),
+        # Una transazione dimenticata aperta tiene i lock e ferma l'autovacuum per tutti i database.
+        "idle_in_transaction_session_timeout": "10min",
+        # Nel log del container: query lente, attese di lock, file temporanei grandi.
+        "log_min_duration_statement": "1s",
+        "log_lock_waits": "on",
+        "log_temp_files": "64MB",
+    }
+
+
+def tuning_script(settings: dict[str, str]) -> str:
+    """Parametri in postgresql.auto.conf (ALTER SYSTEM): RESET ALL prima, così un parametro tolto da tuning() torna
+    al valore predefinito. Quelli che si applicano senza riavvio valgono dal pg_reload_conf()."""
+    out = ["\\set ON_ERROR_STOP on", "SET client_min_messages = warning;", "\\c postgres", "ALTER SYSTEM RESET ALL;"]
+    out += [f"ALTER SYSTEM SET {name} = '{value}';" for name, value in settings.items()]
+    out.append("SELECT pg_reload_conf();")
+    return "\n".join(out) + "\n"
+
+
+# Parametri scritti da ALTER SYSTEM che valgono solo dopo un riavvio. Solo postgresql.auto.conf: shared_preload_libraries
+# di postgresql.conf risulta sempre non applicato, perché vince quello della riga di comando (database/compose.yml).
+PENDING_RESTART = ("SELECT name FROM pg_file_settings WHERE error IS NOT NULL "
+                   "AND sourcefile LIKE '%/postgresql.auto.conf' ORDER BY name")
+
+
+def database_memory() -> str:
+    """DATABASE_MEMORY come la legge docker compose: dall'ambiente, altrimenti dal .env."""
+    if os.environ.get("DATABASE_MEMORY"):
+        return os.environ["DATABASE_MEMORY"]
+    env = ROOT / ".env"
+    if env.exists():
+        for line in env.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.strip().partition("=")
+            if sep and key.strip() == "DATABASE_MEMORY" and value.strip():
+                return value.strip().strip("'\"")
+    return DEFAULT_MEMORY
+
+
 def restore_before(db: dict, target: str) -> str:
     """Database ricreato vuoto, con proprietario, permessi ed estensioni, pronto per pg_restore."""
     out = ["\\set ON_ERROR_STOP on", "SET client_min_messages = warning;", "\\c postgres",
@@ -195,6 +284,24 @@ def psql(base: list[str], text: str) -> None:
                    input=text, text=True, check=True, env=run_env())
 
 
+def query(base: list[str], sql: str) -> list[str]:
+    """Righe del risultato di una SELECT del superutente."""
+    result = subprocess.run([*base, "exec", "-T", "database", "psql", "-X", "-A", "-t", "-U", "postgres", "-d",
+                             "postgres", "-c", sql], capture_output=True, text=True, check=True, env=run_env())
+    return [line for line in result.stdout.splitlines() if line]
+
+
+def apply_tuning(base: list[str]) -> None:
+    memory, cpus = memory_mb(database_memory()), os.cpu_count() or 1
+    psql(base, tuning_script(tuning(memory, cpus)))
+    pending = query(base, PENDING_RESTART)
+    print(f"Regolazione per {memory}MB e {cpus} processori", flush=True)
+    if pending:
+        print(f"Riavvio del database per {', '.join(pending)}", flush=True)
+        subprocess.run([*base, "restart", "database"], check=True, env=run_env())
+        wait_ready(base)
+
+
 def write_list(databases: list[dict]) -> bool:
     """Database di cui database-backup fa il backup, uno per riga con le tabelle di exclude_data (montato nel
     container: righe Linux anche da Windows). Vero se l'elenco è cambiato."""
@@ -223,6 +330,7 @@ def cmd_setup(args) -> None:
     if not args.no_start:
         subprocess.run([*base, "up", "-d", "database"], check=True, env=run_env())
     wait_ready(base)
+    apply_tuning(base)
     psql(base, script(databases, passwords))
     if not args.no_start:
         subprocess.run([*base, "up", "-d", "database-backup"], check=True, env=run_env())
@@ -239,6 +347,9 @@ def cmd_setup(args) -> None:
 
 def cmd_sql(args) -> None:
     databases = load(Path(args.databases))
+    memory, cpus = memory_mb(database_memory()), os.cpu_count() or 1
+    print(f"-- Regolazione per {memory}MB e {cpus} processori (DATABASE_MEMORY e processori di questo computer)")
+    print(tuning_script(tuning(memory, cpus)))
     print(script(databases, {d["owner"]: "********" for d in databases}), end="")
 
 

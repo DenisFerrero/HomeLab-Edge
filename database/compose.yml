@@ -23,9 +23,9 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-      # Memoria per la regolazione automatica di timescaledb-tune alla prima preparazione (shared_buffers, ...):
-      # quella del database, non di tutto il server.
-      TS_TUNE_MEMORY: ${DATABASE_MEMORY:-2GB}
+      # Niente timescaledb-tune alla creazione del volume: i parametri li scrive database.py setup (ALTER SYSTEM) da
+      # DATABASE_MEMORY, a ogni preparazione (docs/database.md#regolazione).
+      NO_TS_TUNE: "true"
       TIMESCALEDB_TELEMETRY: "off"
       TZ: ${TZ:-Europe/Rome}
     volumes:
