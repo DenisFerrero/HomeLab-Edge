@@ -72,8 +72,30 @@ cancella nulla. `python3 database/database.py sql` mostra le istruzioni senza es
 anche `database/data/databases.list`, l'elenco dei database di cui `database-backup` fa il backup, e avvia (o
 riavvia, se l'elenco è cambiato) `database-backup`.
 
-La memoria per la regolazione automatica di PostgreSQL (`timescaledb-tune`, alla prima preparazione) è
-`DATABASE_MEMORY` nel `.env` (predefinita `2GB`): quella da dedicare al database, non tutta quella del server.
+## Regolazione
+
+`database.py setup` scrive anche i parametri di PostgreSQL (`ALTER SYSTEM`, in `postgresql.auto.conf` del volume),
+ricavati da `DATABASE_MEMORY` nel `.env` (predefinita `2GB`: la memoria da dedicare al database, non tutta quella del
+server) e dai processori del server. Se uno dei parametri cambiati vale solo dopo un riavvio (memoria condivisa,
+connessioni, processi in background), riavvia il database: i servizi perdono le connessioni per qualche secondo e le
+riaprono da soli. Dopo aver cambiato `DATABASE_MEMORY` basta rilanciare `setup`; `database.py sql` mostra i valori.
+
+| Parametro | Con 2GB | Perché |
+|---|---|---|
+| `max_connections` | 50 | car-tracking ne apre al più 10, Travel Planner 20, più backup e `psql` a mano |
+| `shared_buffers` / `effective_cache_size` | 512MB / 1536MB | un quarto e tre quarti della memoria |
+| `work_mem` | 16MB | ordinamenti e raggruppamenti (copertura e statistiche di car-tracking) senza file temporanei |
+| `maintenance_work_mem` | 128MB | indici e `VACUUM`; vale per ognuno dei 3 processi di autovacuum |
+| `autovacuum_naptime` | 30s | righe aggiornate spesso: dispositivi di car-tracking a ogni posizione, versione dei viaggi |
+| `checkpoint_timeout` / `max_wal_size` | 15min / 1GB | poche scritture: meno checkpoint, meno pagine intere nel WAL |
+| `random_page_cost` / `effective_io_concurrency` | 1.1 / 200 | disco SSD |
+| `jit` | off | query brevi: la compilazione costa più di quanto fa risparmiare |
+| `idle_in_transaction_session_timeout` | 10min | una transazione dimenticata aperta terrebbe i lock e fermerebbe l'autovacuum |
+| `log_min_duration_statement`, `log_lock_waits`, `log_temp_files` | 1s, on, 64MB | query lente, attese di lock e file temporanei grandi nel log del container |
+
+Gli altri (processi paralleli e di TimescaleDB, WAL, lock per i chunk) sono in `tuning()` di `database/database.py`,
+con il motivo accanto. Le query lente si leggono con `docker compose logs database`; per car-tracking anche nel suo
+registro della piattaforma (`pg_stat_statements`).
 
 ## Collegare un servizio
 

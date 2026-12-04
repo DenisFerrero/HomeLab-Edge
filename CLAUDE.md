@@ -19,7 +19,9 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
   non tutti i progetti sono clonati).
 - `database/`: PostgreSQL condiviso (`timescaledb-ha`), l'unico in produzione (i progetti ne hanno uno solo in
   sviluppo e nei test); `database.py` crea da `databases.toml` database (da `template0`), account dedicati (mai
-  superutente né `CREATEDB`, `CONNECT` tolto a `PUBLIC`) ed estensioni. Stessa versione di TimescaleDB dell'immagine
+  superutente né `CREATEDB`, `CONNECT` tolto a `PUBLIC`) ed estensioni; regola PostgreSQL con `ALTER SYSTEM`
+  (`tuning()`, da `DATABASE_MEMORY` e processori, riavvio solo se serve; niente `timescaledb-tune`, `NO_TS_TUNE`;
+  `max_connections` 50 = car-tracking 10 + Travel Planner 20 + margine). Stessa versione di TimescaleDB dell'immagine
   di sviluppo di car-tracking. `database-backup` (stessa immagine, `backup.sh`, root con solo `DAC_OVERRIDE`) fa ogni
   notte `pg_dump -Fc` di ogni database come superutente (tabelle di `exclude_data` senza dati: solo dati che il
   servizio riscarica da sé) in `database/backups/<db>/{daily,weekly,monthly}`, riletti
