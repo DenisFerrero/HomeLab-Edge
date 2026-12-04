@@ -49,7 +49,7 @@ services:
   # (dall'API di Docker in sola lettura) e spazio libero sui dischi inviati a Gatus. Manda da sé due email: gli
   # aggiornamenti dei servizi (container di Watchtower con un'immagine nuova) e Gatus fermo.
   monitoring-sync:
-    image: python:3.13.9-alpine3.22
+    image: python:3.14.5-alpine3.22
     restart: unless-stopped
     command: ["python", "/app/monitor.py", "sync", "--every", "300"]
     # Scrive in data/ (di chi ha lanciato monitor.py setup): solo la capacità di superare i permessi dei file.

@@ -9,7 +9,7 @@
 
 services:
   offsite:
-    image: restic/restic:0.19.1
+    image: restic/restic:0.20.0
     profiles: [offsite]
     restart: unless-stopped
     # Legge i backup dei servizi, di utenti diversi: solo la capacità di leggere qualsiasi file, non di
