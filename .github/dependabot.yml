@@ -24,6 +24,10 @@ updates:
       ingresso-e-servizi:
         patterns: ["*"]
         exclude-patterns: ["timescale/*"]
+    ignore:
+      # Le versioni vere sono v0.x; "3.4" e simili sono vecchi tag con un altro schema, non versioni più recenti.
+      - dependency-name: "tecnativa/docker-socket-proxy"
+        versions: [">= 1"]
     commit-message:
       prefix: "Immagini"
   - package-ecosystem: github-actions
