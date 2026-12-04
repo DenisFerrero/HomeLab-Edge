@@ -33,8 +33,8 @@ services:
       # come variabili d'ambiente: quelle le vedrebbe chi legge i container dal proxy di Docker.
       - ../kit/data/prod/secrets/crowdsec_appsec_key:/run/secrets/bouncer_key_traefik:ro
       - ../kit/data/prod/secrets/crowdsec_bouncer_key:/run/secrets/bouncer_key_firewall:ro
-      - config:/etc/crowdsec
-      - data:/var/lib/crowdsec/data
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
     ports:
       # API locale solo per il firewall bouncer sul server, mai dalla rete.
       - "127.0.0.1:${CROWDSEC_API_PORT:-8180}:8080"
@@ -53,11 +53,12 @@ services:
       start_period: 2m
 
 volumes:
-  # Configurazione, credenziali dell'API e regole scaricate.
-  config:
+  # Configurazione, credenziali dell'API e regole scaricate. Chiavi con il prefisso del servizio (vedi
+  # monitoring/compose.yml); i nomi dei volumi restano quelli di sempre.
+  crowdsec-config:
     name: homelab-crowdsec-config
   # Decisioni (blocchi) e storico degli avvisi.
-  data:
+  crowdsec-data:
     name: homelab-crowdsec-data
 
 networks:
