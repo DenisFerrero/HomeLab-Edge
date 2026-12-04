@@ -16,6 +16,7 @@ Internet ─443─> Traefik ──> auth.<dominio>    Authelia ──LDAP──>
 ```
 
 - [Preparazione del server](server.md): aggiornamenti automatici, SSH, firewall, router, Docker, salute dei dischi
+- [Disco cifrato](disco-cifrato.md): facoltativo, si sblocca da solo solo nella rete di casa
 - [Installazione](installazione.md)
 - [Aggiungere un servizio](aggiungere-un-servizio.md)
 - [Gruppi e ruoli](gruppi-e-ruoli.md)
