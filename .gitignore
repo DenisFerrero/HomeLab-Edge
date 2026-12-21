@@ -14,3 +14,5 @@ monitoring/data/
 offsite/data/
 # Sito della documentazione costruito (mkdocs build)
 site/
+# Ricerca dei luoghi: database di Photon e dump scaricati
+geocoding/data/

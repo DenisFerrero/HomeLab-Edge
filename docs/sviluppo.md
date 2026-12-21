@@ -42,6 +42,9 @@ usare `127.0.0.1`). Il codice per registrare la passkey arriva in Mailpit.
 Un servizio in un container (es. Immich) raggiunge Authelia come `https://host.docker.internal:9091`: il
 certificato lo comprende e c'è un cookie anche per quel nome.
 
+La [ricerca dei luoghi](geocoding.md) (Photon) è facoltativa anche qui: `geocoding/geocoding.sh import --dev`
+con un paese piccolo, poi le API sul PC la usano su `http://localhost:2322`.
+
 ## Nei progetti
 
 Travel Planner e car-tracking non hanno un'Authelia loro, nemmeno in sviluppo: homelab-edge va clonato accanto al

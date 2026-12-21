@@ -1,0 +1,44 @@
+# Ricerca dei luoghi su OpenStreetMap (Photon), comune ai servizi del server: ricerca e "qui vicino" di Travel
+# Planner, indirizzi delle posizioni di car-tracking. Facoltativa per installazioni leggere: spenta finché
+# COMPOSE_PROFILES non contiene "geocoding"; senza, ogni servizio fa a meno (Travel Planner usa l'istanza pubblica,
+# car-tracking mostra le coordinate). I servizi la raggiungono dalla rete "edge" con il nome homelab-photon, porta
+# 2322 (es. GEOCODING_URL=http://homelab-photon:2322): nessuna etichetta di Traefik, da Internet non si vede.
+# Dati da geocoding/geocoding.sh import (dump del paese, GEOCODING_DUMP_URL). Guida: docs/geocoding.md.
+
+services:
+  photon:
+    # Costruita sul server, con la versione di Photon nel nome: Watchtower non la tocca (con un'altra versione il
+    # database va reimportato, docs/geocoding.md#versione).
+    image: homelab-photon:${PHOTON_VERSION:-1.3.0}
+    build:
+      context: .
+      args:
+        PHOTON_VERSION: ${PHOTON_VERSION:-1.3.0}
+    profiles: [geocoding]
+    restart: unless-stopped
+    # Limite del container: Java ne usa al più il 65% per l'heap, il resto serve all'indice (OpenSearch); senza, la
+    # memoria del database condiviso sullo stesso server sarebbe a rischio. Gira come root e importa nella cartella
+    # dei dati, che è dell'utente di geocoding.sh: DAC_OVERRIDE e FOWNER per scriverci, il resto in sola lettura.
+    mem_limit: ${GEOCODING_MEMORY:-3g}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - FOWNER
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:2322/status"]
+      interval: 1m
+      timeout: 5s
+      start_period: 10m
+    volumes:
+      - ./data:/photon
+    networks:
+      edge:
+        # Un nome che non si confonde con i servizi dei progetti sulla stessa rete.
+        aliases:
+          - homelab-photon

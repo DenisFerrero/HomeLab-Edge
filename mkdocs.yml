@@ -67,6 +67,7 @@ nav:
       - Gruppi e ruoli: gruppi-e-ruoli.md
       - Passkey: passkey.md
       - Database condiviso: database.md
+      - Ricerca dei luoghi: geocoding.md
   - Sicurezza e controllo:
       - Monitoraggio: monitoraggio.md
       - CrowdSec: crowdsec.md
