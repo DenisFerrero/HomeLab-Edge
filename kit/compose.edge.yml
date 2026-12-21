@@ -6,7 +6,7 @@
 
 services:
   traefik:
-    image: traefik:v3.8.0
+    image: traefik:v3.8.2
     restart: unless-stopped
     # Irrobustito (docs/server.md#container-irrobustiti): nessun privilegio guadagnabile, solo la capacità di
     # aprire le porte 80 e 443, file system in sola lettura (scrive solo i certificati).
@@ -159,7 +159,7 @@ services:
   # Authelia (solo il gruppo USERS_ADMIN_GROUP, predefinito lldap_admin, con il secondo fattore), poi l'accesso di
   # lldap con il proprio utente (o "admin", password in data/prod/secrets).
   lldap:
-    image: lldap/lldap:v0.6.3-alpine
+    image: lldap/lldap:v0.6.4-alpine
     restart: unless-stopped
     # L'avvio dell'immagine dà la cartella dei dati a LLDAP_UID e poi passa a quell'utente: servono solo
     # queste capacità, poi lldap gira senza privilegi.
