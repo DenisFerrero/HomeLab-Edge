@@ -33,6 +33,12 @@ Traefik v3 + Authelia 4.39 + lldap 0.6 per Travel Planner, Immich e car-tracking
 - Il socket di Docker lo monta solo `docker-proxy` del kit (API in sola lettura, `CONTAINERS=1`, `INFO=1`, rete
   interna `docker-api`): Traefik, `monitoring-sync` e CrowdSec passano da lì. Unica eccezione Watchtower (`updates/`), che deve creare
   e cancellare container.
+- `geocoding/`: Photon (ricerca dei luoghi su OpenStreetMap) comune ai servizi, facoltativo (profilo `geocoding`):
+  immagine costruita qui (`geocoding/Dockerfile`, versione in `PHOTON_VERSION`, Watchtower non la tocca), sulla rete
+  `edge` con il nome `homelab-photon` (porta 2322, senza etichette di Traefik); i servizi lo usano con
+  `GEOCODING_URL=http://homelab-photon:2322` e senza ne fanno a meno. Dati in `geocoding/data` da
+  `geocoding/geocoding.sh import` (dump `GEOCODING_DUMP_URL`); in sviluppo `compose.dev.yml` con la porta su
+  `127.0.0.1:2322`. Vedi `docs/geocoding.md`.
 - `offsite/`: un solo restic per la copia fuori dal server dei backup di tutto il server (profilo
   `offsite`). Cartelle: backup del kit, `database/backups` e campo `backup` delle dichiarazioni, dentro
   `OFFSITE_ROOT` montata in sola lettura; `offsite.py setup` scrive `offsite/data/paths`, genera la password e scrive

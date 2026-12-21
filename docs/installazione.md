@@ -70,7 +70,8 @@ Il primo accesso di ogni utente: password, poi registrazione della passkey con i
 
 | Variabile | Significato |
 |---|---|
-| `COMPOSE_PROFILES` | profili facoltativi: `offsite` per la [copia fuori dal server](backup-offsite.md); vuoto altrimenti |
+| `COMPOSE_PROFILES` | profili facoltativi, separati da virgola: `offsite` per la [copia fuori dal server](backup-offsite.md), `geocoding` per la [ricerca dei luoghi](geocoding.md); vuoto altrimenti |
+| `GEOCODING_*`, `PHOTON_VERSION` | dump, paesi e memoria della [ricerca dei luoghi](geocoding.md) |
 | `EDGE_SERVICES` | file delle dichiarazioni (predefinito `services.toml`) |
 | `BASE_DOMAIN` | dominio principale; il cookie di Authelia vale per tutti i suoi sottodomini |
 | `AUTH_HOST`, `USERS_HOST` | pagina di accesso e pagina di utenti e gruppi |

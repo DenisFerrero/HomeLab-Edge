@@ -5,11 +5,12 @@
 # Ingresso e accesso in kit/; in più il database PostgreSQL condiviso dai servizi (database/, docs/database.md), un
 # solo Watchtower per gli aggiornamenti dei loro container (updates/, docs/aggiornamenti.md), il monitoraggio con gli
 # avvisi agli amministratori (monitoring/, docs/monitoraggio.md), la copia dei backup fuori dal server (offsite/,
-# docs/backup-offsite.md) e CrowdSec contro gli attacchi (security/, docs/crowdsec.md). I progetti usano tutto da
-# qui: nei loro compose restano solo i loro servizi.
+# docs/backup-offsite.md), CrowdSec contro gli attacchi (security/, docs/crowdsec.md) e la ricerca dei luoghi
+# comune ai servizi (geocoding/, docs/geocoding.md). I progetti usano tutto da qui: nei loro compose restano solo i
+# loro servizi.
 # Preparazione: cp .env.example .env, compilarlo, poi kit/setup.sh, python3 database/database.py setup e
 # python3 monitoring/monitor.py setup. Avvio: docker compose up -d (la copia fuori dal server con il profilo
-# "offsite" in COMPOSE_PROFILES).
+# "offsite" in COMPOSE_PROFILES, la ricerca dei luoghi con "geocoding").
 name: homelab-edge
 
 include:
@@ -18,4 +19,5 @@ include:
   - updates/compose.yml
   - monitoring/compose.yml
   - offsite/compose.yml
+  - geocoding/compose.yml
   - security/compose.yml

@@ -5,3 +5,4 @@ name: homelab-edge-dev
 
 include:
   - kit/compose.edge.dev.yml
+  - geocoding/compose.dev.yml

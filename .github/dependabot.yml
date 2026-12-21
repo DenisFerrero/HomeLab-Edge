@@ -42,3 +42,17 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "CI"
+  # Immagine di base di Photon (geocoding/Dockerfile): Java resta sulla 21 (LTS) di Photon, la prossima LTS a mano.
+  # La versione di Photon (PHOTON_VERSION) si cambia a mano: il database va reimportato (docs/geocoding.md#versione).
+  - package-ecosystem: docker
+    directory: "/geocoding"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Rome
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        versions: [">= 22"]
+    commit-message:
+      prefix: "Immagini"
