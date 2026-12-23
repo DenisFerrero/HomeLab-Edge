@@ -6,7 +6,7 @@
 #   Mailpit   http://localhost:8026    (email di Authelia: codici per le passkey, password dimenticata; EDGE_MAILPIT_PORT)
 services:
   lldap:
-    image: lldap/lldap:v0.6.3-alpine
+    image: lldap/lldap:v0.6.4-alpine
     environment:
       LLDAP_LDAP_BASE_DN: dc=homelab,dc=local
       LLDAP_LDAP_USER_PASS_FILE: /secrets/lldap_admin_password
