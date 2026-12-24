@@ -121,6 +121,24 @@ docker compose pull && docker compose up -d
 
 Per una nuova versione del database vedi [Database condiviso](database.md#aggiornare-limmagine).
 
+### Indirizzo fisso di Traefik
+
+La rete `edge` ha indirizzi scritti nel compose e Traefik ne ha uno fisso (`TRAEFIK_ADDRESS`, predefinito
+`10.213.0.2`): i servizi credono all'indirizzo dei client solo se lo dice lui. Docker non cambia gli indirizzi di una
+rete in uso: se `edge` è stata creata prima, una volta sola va rifatta a servizi fermi (qualche minuto di
+interruzione).
+
+```bash
+docker network inspect edge --format '{{range .IPAM.Config}}{{.Subnet}}{{end}} {{range .Containers}}{{.Name}} {{end}}'
+# se la rete non è già 10.213.0.0/24: fermare tutti i progetti collegati, ognuno nella sua cartella
+docker compose down            # Travel Planner, car-tracking, Immich... poi homelab-edge
+docker compose up -d           # homelab-edge per primo: ricrea la rete
+```
+
+Poi si riavviano gli altri. `docker compose down` ferma e toglie i container, non i volumi con i dati (mai aggiungere
+`-v`). Se `10.213.0.x` è già usato in casa o da una VPN, cambiare `EDGE_SUBNET`, `EDGE_IP_RANGE` e `TRAEFIK_ADDRESS`
+nel `.env`, e `TRAEFIK_ADDRESS` anche nei servizi che lo usano (Travel Planner: `.env.production`).
+
 ### Backup dei database e segreti come file
 
 Con questa versione homelab-edge fa il backup di tutti i database condivisi ([Backup dei

@@ -127,6 +127,13 @@ Note:
   `middleware "authelia@docker" does not exist`.
 - Servizi con porte TCP proprie (non HTTP) richiedono un entrypoint in più nel kit: oggi non previsto.
 
+### Indirizzo vero dei client
+
+Traefik scrive l'indirizzo del client in `X-Forwarded-For`. Un servizio che lo usa (limiti sugli accessi, blocchi, log)
+deve crederci **solo** se la richiesta arriva da Traefik, che sulla rete `edge` ha un indirizzo fisso
+(`TRAEFIK_ADDRESS`, predefinito `10.213.0.2`): fidandosi di tutte le reti private, un altro container del server
+potrebbe scriverne uno qualsiasi. In Caddy, ad esempio, `trusted_proxies static 10.213.0.2`.
+
 ## 3. Database (se serve)
 
 Un servizio con PostgreSQL può usare il database condiviso: una voce in `databases.toml` (database, account dedicato,
