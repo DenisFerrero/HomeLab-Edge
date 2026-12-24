@@ -68,6 +68,9 @@ services:
       - ./data/prod/secrets/crowdsec_appsec_key:/secrets/crowdsec_appsec_key:ro
     networks:
       edge:
+        # Indirizzo fisso: i servizi credono all'IP dei client (X-Forwarded-For) solo se arriva da qui, e non da un
+        # altro container della rete (docs/aggiungere-un-servizio.md#indirizzo-vero-dei-client).
+        ipv4_address: ${TRAEFIK_ADDRESS:-10.213.0.2}
         # Dentro la rete edge l'indirizzo di Authelia porta a Traefik: i servizi che parlano con Authelia da server a
         # server (OpenID Connect: Travel Planner, Immich) usano l'indirizzo pubblico, che deve coincidere con
         # l'emittente dei token, senza uscire dal server e rientrare dal router.
@@ -235,8 +238,13 @@ services:
 
 networks:
   # Rete comune con i servizi, che nelle etichette usano sempre "edge" e la dichiarano esterna.
+  # Indirizzi scritti perché Traefik ne abbia uno fisso; quelli assegnati da Docker stanno nella metà alta.
   edge:
     name: edge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-10.213.0.0/24}
+          ip_range: ${EDGE_IP_RANGE:-10.213.0.128/25}
   # Authelia e lldap (LDAP sulla 3890) senza passare dalla rete dei servizi.
   auth:
     internal: true

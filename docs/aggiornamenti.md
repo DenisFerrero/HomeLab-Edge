@@ -10,7 +10,11 @@ uno per progetto. Parte sempre con homelab-edge (nessun profilo).
 - **Non** aggiorna database, Traefik, Authelia, lldap né sé stesso: hanno versioni fissate nei file e si aggiornano a
   mano ([Installazione](installazione.md#aggiornare), [Database condiviso](database.md#aggiornare-limmagine)).
 - Quando: `UPDATES_SCHEDULE` nel `.env` (cron con i secondi, predefinito ogni giorno alle 4:00), dopo i backup
-  notturni dei progetti (3:00 Travel Planner, 3:30 car-tracking).
+  notturni (database alle 3:30, allegati di Travel Planner alle 3:45).
+- Un servizio può **rimandare** il proprio aggiornamento alla notte dopo con l'etichetta
+  `com.centurylinklabs.watchtower.lifecycle.pre-update`: il comando gira nel suo container e, se esce con 75,
+  Watchtower lascia tutto com'è. Travel Planner lo usa quando il dump notturno del suo database non è riuscito, per
+  non applicare migrazioni senza una copia recente.
 - **Email dopo ogni aggiornamento**: la manda il monitoraggio (`monitoring-sync`), che entro 5 minuti vede un
   container con un'immagine nuova e scrive agli stessi destinatari degli avvisi del servizio: i membri del suo
   `admin_group` (es. `travel-planner-admin`) e di `monitoring-admin` ([Gruppi e ruoli](gruppi-e-ruoli.md)). Nell'email

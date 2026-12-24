@@ -24,8 +24,11 @@ services:
       WATCHTOWER_LABEL_ENABLE: "true"
       WATCHTOWER_CLEANUP: "true"
       WATCHTOWER_INCLUDE_RESTARTING: "true"
-      # Secondi minuti ore giorno mese giorno-della-settimana: dopo i backup notturni dei progetti (3:00 Travel
-      # Planner, 3:30 car-tracking), così le migrazioni all'avvio trovano un backup fresco.
+      # Un servizio può rimandare il proprio aggiornamento (etichetta lifecycle.pre-update, uscita 75): Travel Planner lo
+      # fa se il dump notturno del suo database non è riuscito. Il comando gira nel container del servizio.
+      WATCHTOWER_LIFECYCLE_HOOKS: "true"
+      # Secondi minuti ore giorno mese giorno-della-settimana: dopo i backup notturni (database alle 3:30, allegati di
+      # Travel Planner alle 3:45), così le migrazioni all'avvio trovano un backup fresco.
       WATCHTOWER_SCHEDULE: ${UPDATES_SCHEDULE:-0 0 4 * * *}
     # Socket diretto, non docker-proxy: Watchtower crea e cancella container, e un proxy che lo permette vale quanto
     # il socket. Non è esposto: nessuna porta, nessuna rete con i servizi.
